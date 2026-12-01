@@ -295,7 +295,21 @@ export class PaymentService {
    */
   async sincronizarPagamentoComMercadoPago(mpPaymentId: string) {
     const paymentClient = getMercadoPagoPaymentClient();
-    const mpPayment = await paymentClient.get({ id: mpPaymentId });
+    
+    let mpPayment;
+    try {
+      mpPayment = await paymentClient.get({ id: mpPaymentId });
+    } catch (error) {
+      const mpErrorStatus =
+        typeof error === 'object' && error !== null && 'status' in error
+          ? Number((error as { status?: number }).status)
+          : 500;
+
+      if (mpErrorStatus === 404) {
+        return { found: false, status: 'NAO_ENCONTRADO' as const };
+      }
+      throw error;
+    }
 
     const mpStatus = mpPayment.status;
     const externalRef = mpPayment.external_reference;

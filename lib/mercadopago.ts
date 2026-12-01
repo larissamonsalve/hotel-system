@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { MercadoPagoConfig, Payment } from 'mercadopago';
 
 export function getMercadoPagoPaymentClient(): Payment {
-  const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN;
+  const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN?.trim().replace(/^["']|["']$/g, '');
 
   if (!accessToken) {
     throw new Error('MERCADOPAGO_ACCESS_TOKEN não configurado nas variáveis de ambiente.');
@@ -19,9 +19,10 @@ export function getMercadoPagoPaymentClient(): Payment {
 export function verifyMercadoPagoWebhookSignature(params: {
   xSignature: string | null;
   xRequestId: string | null;
-  dataId: string;
+  queryDataId?: string;
+  bodyDataId?: string;
 }): boolean {
-  const secret = process.env.MERCADOPAGO_WEBHOOK_SECRET?.trim();
+  const secret = process.env.MERCADOPAGO_WEBHOOK_SECRET?.trim().replace(/^["']|["']$/g, '');
   if (!secret) {
     return true;
   }
@@ -44,15 +45,23 @@ export function verifyMercadoPagoWebhookSignature(params: {
     return false;
   }
 
-  const manifest = `id:${params.dataId.toLowerCase()};request-id:${params.xRequestId};ts:${ts};`;
-  const expectedHash = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
-
-  const expectedBuffer = Buffer.from(expectedHash, 'hex');
   const receivedBuffer = Buffer.from(v1, 'hex');
 
-  if (expectedBuffer.length !== receivedBuffer.length) {
-    return false;
-  }
+  const idCandidates = Array.from(
+    new Set([params.queryDataId, params.bodyDataId].filter((v): v is string => Boolean(v)))
+  );
 
-  return crypto.timingSafeEqual(expectedBuffer, receivedBuffer);
+  const manifests = [
+    ...idCandidates.map((id) => `id:${id.toLowerCase()};request-id:${params.xRequestId};ts:${ts};`),
+    `request-id:${params.xRequestId};ts:${ts};`,
+  ];
+
+  return manifests.some((manifest) => {
+    const expectedHash = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
+    const expectedBuffer = Buffer.from(expectedHash, 'hex');
+    return (
+      expectedBuffer.length === receivedBuffer.length &&
+      crypto.timingSafeEqual(expectedBuffer, receivedBuffer)
+    );
+  });
 }

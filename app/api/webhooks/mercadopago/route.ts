@@ -11,19 +11,19 @@ export async function POST(request: Request) {
       type?: string;
       topic?: string;
       action?: string;
+      live_mode?: boolean;
       data?: { id?: string | number };
     };
 
     const topic = body.type || body.topic || searchParams.get('type') || searchParams.get('topic');
-    const dataId = String(
-      body.data?.id || searchParams.get('data.id') || searchParams.get('id') || ''
-    ).trim();
+    const queryDataId = (searchParams.get('data.id') || searchParams.get('id') || '').trim();
+    const bodyDataId = body.data?.id ? String(body.data.id).trim() : '';
+    const dataId = bodyDataId || queryDataId;
 
     if (!dataId) {
       return NextResponse.json({ received: true, ignored: true }, { status: 200 });
     }
 
-    // Processa somente eventos de pagamento
     if (topic && topic !== 'payment') {
       return NextResponse.json({ received: true, ignored: true }, { status: 200 });
     }
@@ -31,12 +31,19 @@ export async function POST(request: Request) {
     const isValidSignature = verifyMercadoPagoWebhookSignature({
       xSignature: request.headers.get('x-signature'),
       xRequestId: request.headers.get('x-request-id'),
-      dataId,
+      queryDataId,
+      bodyDataId,
     });
 
     if (!isValidSignature) {
-      console.warn('[Webhook MercadoPago] Assinatura inválida rejeitada.');
-      return NextResponse.json({ error: 'Assinatura inválida.' }, { status: 401 });
+      if (body.live_mode === false) {
+        console.warn(
+          '[Webhook MercadoPago] Simulador/Sandbox com assinatura divergente; validando diretamente na API oficial.'
+        );
+      } else {
+        console.warn('[Webhook MercadoPago] Assinatura inválida rejeitada.');
+        return NextResponse.json({ error: 'Assinatura inválida.' }, { status: 401 });
+      }
     }
 
     const result = await paymentService.sincronizarPagamentoComMercadoPago(dataId);
