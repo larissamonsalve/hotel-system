@@ -1,15 +1,14 @@
-import type { Config } from 'jest';
 import nextJest from 'next/jest.js';
 
 const createJestConfig = nextJest({
-  // Aponta para a raiz da aplicação Next.js para carregar o next.config.ts e o .env
   dir: './',
 });
 
-const config: Config = {
+/** @type {import('jest').Config} */
+const config = {
   coverageProvider: 'v8',
   testEnvironment: 'node',
-  // Mapeia o atalho @/ para que o Jest encontre as pastas (services, repositories, etc.)
+  clearMocks: true,
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/$1',
   },

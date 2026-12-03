@@ -76,7 +76,8 @@ model Funcionario {
   hotelId             String
   hotel               Hotel       @relation(fields: [hotelId], references: [id])
   nome                String
-  email               String
+  usuario             String
+  email               String?
   senhaHash           String
   cargo               CargoFuncionario @default(RECEPCIONISTA)
   ativo               Boolean     @default(true)
@@ -85,7 +86,7 @@ model Funcionario {
   pagamentosRecebidos Pagamento[]
   consumosRegistrados Consumo[]
 
-  @@unique([hotelId, email])
+  @@unique([hotelId, usuario])
 }
 
 model Lead {
