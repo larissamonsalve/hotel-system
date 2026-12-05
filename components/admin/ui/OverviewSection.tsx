@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   BedDouble,
   BarChart3,
@@ -11,11 +11,13 @@ import {
   TrendingUp,
   TrendingDown,
   MoreHorizontal,
-  Filter,
+  ShoppingBag,
   Wallet,
 } from 'lucide-react';
 import { StatusReserva } from '@prisma/client';
 import { DashboardOverviewData } from '@/services/admin-dashboard.service';
+
+type PeriodoOcupacaoFiltro = 'semana' | 'mes' | 'trimestre';
 
 interface OverviewSectionProps {
   data: DashboardOverviewData;
@@ -83,7 +85,8 @@ export function renderReservaStatusBadge(status: StatusReserva) {
 }
 
 export default function OverviewSection({ data, onNavigateTab }: OverviewSectionProps) {
-  const { kpis, ocupacaoSemanal, movimentoHoje, funil, conciliacao, hotel } = data;
+  const { kpis, ocupacaoPeriodos, movimentoHoje, funil, conciliacao, hotel } = data;
+  const [periodoOcupacao, setPeriodoOcupacao] = useState<PeriodoOcupacaoFiltro>('semana');
 
   const kpiCards = [
     {
@@ -112,6 +115,33 @@ export default function OverviewSection({ data, onNavigateTab }: OverviewSection
     },
   ];
 
+  const configPeriodo: Record<
+    PeriodoOcupacaoFiltro,
+    { titulo: string; subtitulo: string; gridCols: string; barMaxW: string }
+  > = {
+    semana: {
+      titulo: 'Ocupação semanal',
+      subtitulo: 'Desempenho dos últimos 7 dias',
+      gridCols: 'grid-cols-7',
+      barMaxW: 'max-w-[44px]',
+    },
+    mes: {
+      titulo: 'Ocupação mensal',
+      subtitulo: 'Desempenho das últimas 4 semanas',
+      gridCols: 'grid-cols-4',
+      barMaxW: 'max-w-[64px]',
+    },
+    trimestre: {
+      titulo: 'Ocupação trimestral',
+      subtitulo: 'Desempenho dos últimos 3 meses',
+      gridCols: 'grid-cols-3',
+      barMaxW: 'max-w-[76px]',
+    },
+  };
+
+  const serieAtiva = ocupacaoPeriodos[periodoOcupacao];
+  const metaGrafico = configPeriodo[periodoOcupacao];
+
   const percOcupadosBarra =
     movimentoHoje.totalQuartos > 0
       ? Math.min(
@@ -123,11 +153,11 @@ export default function OverviewSection({ data, onNavigateTab }: OverviewSection
   const hojeCurto = new Intl.DateTimeFormat('pt-BR', {
     day: 'numeric',
     month: 'long',
+    timeZone: 'America/Manaus',
   }).format(new Date());
 
   return (
     <div className="space-y-6">
-      {/* 4 KPIs Superiores */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
         {kpiCards.map((card) => {
           const Icon = card.icon;
@@ -174,17 +204,39 @@ export default function OverviewSection({ data, onNavigateTab }: OverviewSection
         })}
       </div>
 
-      {/* Gráfico de Ocupação Semanal + Movimento de Hoje */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200/80 p-6 sm:p-7 shadow-2xs flex flex-col justify-between">
           <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
             <div>
-              <h2 className="text-lg font-semibold text-slate-900">Ocupação semanal</h2>
-              <p className="text-xs text-slate-500 mt-0.5">Desempenho dos últimos 7 dias</p>
+              <h2 className="text-lg font-semibold text-slate-900">{metaGrafico.titulo}</h2>
+              <p className="text-xs text-slate-500 mt-0.5">{metaGrafico.subtitulo}</p>
             </div>
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700">
-              Últimos 7 dias
-            </span>
+
+            <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200/70">
+              {(
+                [
+                  { id: 'semana', label: 'Semana' },
+                  { id: 'mes', label: 'Mês' },
+                  { id: 'trimestre', label: 'Trimestre' },
+                ] as const
+              ).map((opcao) => {
+                const ativo = periodoOcupacao === opcao.id;
+                return (
+                  <button
+                    key={opcao.id}
+                    type="button"
+                    onClick={() => setPeriodoOcupacao(opcao.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                      ativo
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {opcao.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="flex items-center justify-between text-xs text-slate-500 pb-3 mb-6 border-b border-slate-100">
@@ -195,30 +247,33 @@ export default function OverviewSection({ data, onNavigateTab }: OverviewSection
               />
               Ocupação
             </span>
-            <span className="font-semibold text-slate-800">
-              Média {ocupacaoSemanal.mediaSemanal}%
-            </span>
+            <span className="font-semibold text-slate-800">Média {serieAtiva.media}%</span>
           </div>
 
-          <div className="grid grid-cols-7 gap-3 sm:gap-5 items-end h-52 pt-6 px-1 border-b border-slate-100">
-            {ocupacaoSemanal.dias.map((d) => {
-              const alturaMinima = Math.max(12, d.percentual);
+          <div
+            className={`grid ${metaGrafico.gridCols} gap-3 sm:gap-5 items-end h-52 pt-6 px-1 border-b border-slate-100`}
+          >
+            {serieAtiva.pontos.map((p) => {
+              const alturaVisual = p.percentual > 0 ? Math.max(12, p.percentual) : 6;
               return (
                 <div
-                  key={`${d.diaSemana}-${d.dataCurta}`}
+                  key={`${periodoOcupacao}-${p.label}-${p.sublabel}`}
                   className="flex flex-col items-center justify-end h-full group"
                 >
                   <span className="text-[11px] font-bold text-slate-700 mb-2">
-                    {d.percentual}%
+                    {p.percentual}%
                   </span>
-                  <div className="w-full max-w-[44px] h-36 flex items-end justify-center">
+                  <div className={`w-full ${metaGrafico.barMaxW} h-36 flex items-end justify-center`}>
                     <div
-                      className="w-full rounded-t-xl transition-all duration-300 group-hover:opacity-90"
+                      className="w-full rounded-t-xl transition-all duration-500 group-hover:opacity-90"
                       style={{
-                        height: `${alturaMinima}%`,
-                        background: `linear-gradient(180deg, ${hotel.corPrincipal} 0%, ${hotel.corPrincipal}66 100%)`,
+                        height: `${alturaVisual}%`,
+                        background:
+                          p.percentual > 0
+                            ? `linear-gradient(180deg, ${hotel.corPrincipal} 0%, ${hotel.corPrincipal}66 100%)`
+                            : '#e2e8f0',
                       }}
-                      title={`${d.diaSemana} (${d.dataCurta}): ${d.percentual}%`}
+                      title={`${p.label} (${p.sublabel}): ${p.percentual}%`}
                     />
                   </div>
                 </div>
@@ -226,17 +281,16 @@ export default function OverviewSection({ data, onNavigateTab }: OverviewSection
             })}
           </div>
 
-          <div className="grid grid-cols-7 gap-3 sm:gap-5 pt-3 text-center">
-            {ocupacaoSemanal.dias.map((d) => (
-              <div key={`lbl-${d.diaSemana}-${d.dataCurta}`}>
-                <p className="text-xs font-medium text-slate-600">{d.diaSemana}</p>
-                <p className="text-[10px] text-slate-400">{d.dataCurta}</p>
+          <div className={`grid ${metaGrafico.gridCols} gap-3 sm:gap-5 pt-3 text-center`}>
+            {serieAtiva.pontos.map((p) => (
+              <div key={`lbl-${periodoOcupacao}-${p.label}-${p.sublabel}`}>
+                <p className="text-xs font-medium text-slate-600">{p.label}</p>
+                <p className="text-[10px] text-slate-400">{p.sublabel}</p>
               </div>
             ))}
           </div>
         </div>
 
-        {/* Movimento de Hoje */}
         <div className="lg:col-span-4 bg-white rounded-2xl border border-slate-200/80 p-6 sm:p-7 shadow-2xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-1">
@@ -253,7 +307,7 @@ export default function OverviewSection({ data, onNavigateTab }: OverviewSection
                   </div>
                   <div>
                     <p className="text-sm font-semibold text-slate-900">Check-ins</p>
-                    <p className="text-xs text-slate-400">A partir das 14:00</p>
+                    <p className="text-xs text-slate-400">Previstos e realizados hoje</p>
                   </div>
                 </div>
                 <span className="text-2xl font-bold text-slate-900">
@@ -268,7 +322,7 @@ export default function OverviewSection({ data, onNavigateTab }: OverviewSection
                   </div>
                   <div>
                     <p className="text-sm font-semibold text-slate-900">Check-outs</p>
-                    <p className="text-xs text-slate-400">Até às 12:00</p>
+                    <p className="text-xs text-slate-400">Previstos e realizados hoje</p>
                   </div>
                 </div>
                 <span className="text-2xl font-bold text-slate-900">
@@ -286,7 +340,7 @@ export default function OverviewSection({ data, onNavigateTab }: OverviewSection
               </div>
               <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
                 <div
-                  className="h-full rounded-full transition-all"
+                  className="h-full rounded-full transition-all duration-500"
                   style={{
                     width: `${percOcupadosBarra}%`,
                     backgroundColor: hotel.corSecundaria,
@@ -310,13 +364,12 @@ export default function OverviewSection({ data, onNavigateTab }: OverviewSection
         </div>
       </div>
 
-      {/* Resumo Estratégico: Auditoria de Funil + Conciliação Financeira */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-2xs">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2.5">
-              <Filter className="w-4 h-4" style={{ color: hotel.corPrincipal }} />
-              <h3 className="text-base font-semibold text-slate-900">Auditoria de Funil</h3>
+              <ShoppingBag className="w-4 h-4" style={{ color: hotel.corPrincipal }} />
+              <h3 className="text-base font-semibold text-slate-900">Relatório de vendas</h3>
             </div>
             <button
               type="button"
@@ -324,31 +377,36 @@ export default function OverviewSection({ data, onNavigateTab }: OverviewSection
               className="text-xs font-semibold hover:underline cursor-pointer"
               style={{ color: hotel.corPrincipal }}
             >
-              Análise completa →
+              Ver relatório →
             </button>
           </div>
 
           <div className="grid grid-cols-3 gap-3 text-center bg-slate-50 rounded-xl p-4 mb-3">
             <div>
-              <p className="text-[11px] text-slate-500 uppercase font-semibold">
-                Hóspedes Captados
+              <p className="text-[11px] text-slate-500 uppercase font-semibold">Solicitações</p>
+              <p className="text-xl font-bold text-slate-900 mt-1">
+                {funil.totalOportunidades}
               </p>
-              <p className="text-xl font-bold text-slate-900 mt-1">{funil.totalLeads}</p>
             </div>
             <div className="border-x border-slate-200">
-              <p className="text-[11px] text-slate-500 uppercase font-semibold">Abandonos</p>
-              <p className="text-xl font-bold text-amber-600 mt-1">
-                {funil.abandonosPreOtp + funil.abandonosCheckout}
+              <p className="text-[11px] text-slate-500 uppercase font-semibold">
+                Não concluídas
               </p>
+              <p className="text-xl font-bold text-amber-600 mt-1">{funil.naoConcluidas}</p>
             </div>
             <div>
               <p className="text-[11px] text-slate-500 uppercase font-semibold">Confirmadas</p>
-              <p className="text-xl font-bold text-emerald-700 mt-1">{funil.leadsConvertidos}</p>
+              <p className="text-xl font-bold text-emerald-700 mt-1">
+                {funil.vendasConfirmadas}
+              </p>
             </div>
           </div>
 
           <p className="text-xs text-slate-500 flex items-center justify-between">
-            <span>Taxa de conversão global do checkout:</span>
+            <span>
+              Taxa de conversão ({funil.vendasOnline} online · {funil.vendasPresenciais}{' '}
+              balcão):
+            </span>
             <strong className="text-slate-900 text-sm">{funil.taxaConversaoGlobal}%</strong>
           </p>
         </div>
@@ -357,7 +415,7 @@ export default function OverviewSection({ data, onNavigateTab }: OverviewSection
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2.5">
               <Wallet className="w-4 h-4" style={{ color: hotel.corPrincipal }} />
-              <h3 className="text-base font-semibold text-slate-900">Conciliação Financeira</h3>
+              <h3 className="text-base font-semibold text-slate-900">Relatórios do caixa</h3>
             </div>
             <button
               type="button"
@@ -365,7 +423,7 @@ export default function OverviewSection({ data, onNavigateTab }: OverviewSection
               className="text-xs font-semibold hover:underline cursor-pointer"
               style={{ color: hotel.corPrincipal }}
             >
-              Ver conciliação →
+              Ver caixa →
             </button>
           </div>
 
@@ -397,7 +455,6 @@ export default function OverviewSection({ data, onNavigateTab }: OverviewSection
         </div>
       </div>
 
-      {/* Tabela de Reservas Recentes */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
         <div className="p-6 sm:px-7 flex items-center justify-between border-b border-slate-100">
           <div>

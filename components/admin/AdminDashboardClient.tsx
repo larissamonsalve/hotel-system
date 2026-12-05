@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -44,6 +44,20 @@ interface AdminDashboardClientProps {
   data: DashboardOverviewData;
 }
 
+function getLocalTodayISO(): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Manaus',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+
+  const year = parts.find((p) => p.type === 'year')?.value ?? '2026';
+  const month = parts.find((p) => p.type === 'month')?.value ?? '01';
+  const day = parts.find((p) => p.type === 'day')?.value ?? '01';
+  return `${year}-${month}-${day}`;
+}
+
 export default function AdminDashboardClient({
   usuario,
   data,
@@ -53,7 +67,6 @@ export default function AdminDashboardClient({
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Modal + Nova Reserva (Balcão)
   const [modalReservaOpen, setModalReservaOpen] = useState(false);
   const [novoNome, setNovoNome] = useState('');
   const [novoEmail, setNovoEmail] = useState('');
@@ -67,6 +80,23 @@ export default function AdminDashboardClient({
   const [salvandoReserva, setSalvandoReserva] = useState(false);
   const [erroModal, setErroModal] = useState<string | null>(null);
 
+  useEffect(() => {
+    const handleWindowFocus = () => {
+      router.refresh();
+    };
+
+    window.addEventListener('focus', handleWindowFocus);
+    return () => {
+      window.removeEventListener('focus', handleWindowFocus);
+    };
+  }, [router]);
+
+  const handleNavigateTab = (tab: AdminTab) => {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+    router.refresh();
+  };
+
   const primeiroNome = usuario.nome.split(' ')[0];
   const iniciais = usuario.nome
     .split(' ')
@@ -79,6 +109,7 @@ export default function AdminDashboardClient({
     weekday: 'long',
     day: 'numeric',
     month: 'long',
+    timeZone: 'America/Manaus',
   })
     .format(new Date())
     .toUpperCase();
@@ -106,14 +137,15 @@ export default function AdminDashboardClient({
     setErroModal(null);
 
     try {
-      const res = await fetch(`/api/admin/${data.hotel.slug}/reservas`, {
+      const quartoSelecionado = novoQuartoId || data.quartos[0]?.id || '';
+      const res = await fetch(`/api/admin/${encodeURIComponent(data.hotel.slug)}/reservas`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           nome: novoNome,
           email: novoEmail,
           whatsapp: novoWhats,
-          quartoId: novoQuartoId,
+          quartoId: quartoSelecionado,
           checkIn: novoCheckIn,
           checkOut: novoCheckOut,
           metodoPagamento: novoMetodo,
@@ -137,11 +169,10 @@ export default function AdminDashboardClient({
     }
   };
 
-  const hojeISO = new Date().toISOString().split('T')[0];
+  const hojeISO = useMemo(() => getLocalTodayISO(), []);
 
   return (
     <div className="min-h-screen bg-[#f4f6f5] flex font-sans text-slate-900">
-      {/* Sidebar Desktop & Mobile */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 w-64 text-white flex flex-col justify-between transition-transform lg:translate-x-0 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
@@ -149,11 +180,13 @@ export default function AdminDashboardClient({
         style={{ backgroundColor: data.hotel.corPrincipal }}
       >
         <div className="p-5 flex-1 overflow-y-auto">
-          {/* Topo Logo */}
           <div className="flex items-center justify-between mb-6 px-1">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-white text-slate-900 flex items-center justify-center">
-                <Building2 className="w-5 h-5" style={{ color: data.hotel.corPrincipal }} />
+                <Building2
+                  className="w-5 h-5"
+                  style={{ color: data.hotel.corPrincipal }}
+                />
               </div>
               <span className="text-base tracking-tight">
                 Hotel <strong className="font-bold">System</strong>
@@ -168,7 +201,6 @@ export default function AdminDashboardClient({
             </button>
           </div>
 
-          {/* Card do Estabelecimento (Tenant Ativo) */}
           <div className="p-3.5 rounded-2xl bg-white/10 border border-white/10 flex items-center gap-3 mb-6">
             <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center font-bold text-sm shrink-0">
               {data.hotel.nome.charAt(0).toUpperCase()}
@@ -181,7 +213,6 @@ export default function AdminDashboardClient({
             </div>
           </div>
 
-          {/* Navegação */}
           <nav className="space-y-1.5">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -190,10 +221,7 @@ export default function AdminDashboardClient({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    setMobileMenuOpen(false);
-                  }}
+                  onClick={() => handleNavigateTab(item.id)}
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all cursor-pointer ${
                     ativo
                       ? 'bg-white/15 text-white font-semibold shadow-2xs'
@@ -208,7 +236,6 @@ export default function AdminDashboardClient({
           </nav>
         </div>
 
-        {/* Rodapé da Sidebar */}
         <div className="p-5 border-t border-white/10 space-y-2">
           <Link
             href={`/h/${data.hotel.slug}`}
@@ -230,9 +257,7 @@ export default function AdminDashboardClient({
         </div>
       </aside>
 
-      {/* Conteúdo Principal */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        {/* Topbar */}
         <header className="h-16 bg-white border-b border-slate-200/80 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-3 flex-1 max-w-md">
             <button
@@ -263,7 +288,7 @@ export default function AdminDashboardClient({
           <div className="flex items-center gap-3 sm:gap-4">
             <button
               type="button"
-              onClick={() => setActiveTab('leads')}
+              onClick={() => handleNavigateTab('leads')}
               className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 relative cursor-pointer"
               title="Ver hóspedes recentes"
             >
@@ -297,9 +322,7 @@ export default function AdminDashboardClient({
           </div>
         </header>
 
-        {/* Área Principal */}
         <main className="p-4 sm:p-8 max-w-7xl w-full mx-auto space-y-7">
-          {/* Saudação + Botão + Nova Reserva */}
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p
@@ -328,7 +351,7 @@ export default function AdminDashboardClient({
           </div>
 
           {activeTab === 'dashboard' && (
-            <OverviewSection data={data} onNavigateTab={setActiveTab} />
+            <OverviewSection data={data} onNavigateTab={handleNavigateTab} />
           )}
 
           {activeTab === 'reservas' && (
@@ -371,7 +394,6 @@ export default function AdminDashboardClient({
         </main>
       </div>
 
-      {/* Modal: + Nova Reserva Presencial (Balcão) */}
       {modalReservaOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-xl">

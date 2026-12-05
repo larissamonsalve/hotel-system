@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Globe, Store, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Globe, Store, CheckCircle2, AlertTriangle, Wallet } from 'lucide-react';
 import { DashboardOverviewData } from '@/services/admin-dashboard.service';
 
 interface FunilFinanceiroSectionProps {
@@ -22,37 +22,50 @@ function formatDateTime(iso: string): string {
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    timeZone: 'America/Manaus',
   }).format(new Date(iso));
 }
 
 export default function FunilFinanceiroSection({ data }: FunilFinanceiroSectionProps) {
   const { funil, conciliacao, hotel } = data;
-  const baseFunil = Math.max(1, funil.totalLeads);
+  const baseVendas = Math.max(1, funil.totalOportunidades);
 
   const etapas = [
     {
-      titulo: '1. Hóspedes Captados (Passo 1 do Checkout)',
-      qtd: funil.totalLeads,
-      perc: 100,
-      detalhe: 'Visitantes que preencheram nome, e-mail e WhatsApp',
+      titulo: '1. Solicitações e Atendimentos Gerados',
+      qtd: funil.totalOportunidades,
+      perc: funil.totalOportunidades > 0 ? 100 : 0,
+      detalhe: `${funil.totalLeads} hóspede(s) cadastrado(s) e ${funil.reservasIniciadas} pedido(s) registrado(s)`,
     },
     {
-      titulo: '2. E-mails Validados via Código OTP (Passo 2)',
-      qtd: funil.leadsEmailValidado,
-      perc: Math.round((funil.leadsEmailValidado / baseFunil) * 100),
-      detalhe: `${funil.abandonosPreOtp} hóspede(s) pararam antes de validar o OTP`,
+      titulo: '2. Identificação Confirmada (E-mail OTP ou Recepção)',
+      qtd: funil.identificacoesConfirmadas,
+      perc:
+        funil.totalOportunidades > 0
+          ? Math.round((funil.identificacoesConfirmadas / baseVendas) * 100)
+          : 0,
+      detalhe: `${funil.abandonosPreOtp} visitante(s) pararam antes da validação de e-mail`,
     },
     {
-      titulo: '3. Reservas Iniciadas (Passo 3 - Pagamento)',
-      qtd: funil.leadsComReservaIniciada,
-      perc: Math.round((funil.leadsComReservaIniciada / baseFunil) * 100),
-      detalhe: 'Hóspedes que chegaram a gerar Pix ou tentar cartão',
+      titulo: '3. Reservas Iniciadas (Checkout Online ou Balcão)',
+      qtd: funil.reservasIniciadas,
+      perc:
+        funil.totalOportunidades > 0
+          ? Math.round((funil.reservasIniciadas / baseVendas) * 100)
+          : 0,
+      detalhe:
+        funil.reservasPendentes > 0
+          ? `${funil.reservasPendentes} reserva(s) aguardando confirmação de pagamento`
+          : 'Pedidos que geraram código de reserva',
     },
     {
-      titulo: '4. Reservas Confirmadas (Conversão Final)',
-      qtd: funil.leadsConvertidos,
-      perc: Math.round((funil.leadsConvertidos / baseFunil) * 100),
-      detalhe: `${funil.abandonosCheckout} abandono(s) após verificação de e-mail`,
+      titulo: '4. Vendas Confirmadas',
+      qtd: funil.vendasConfirmadas,
+      perc:
+        funil.totalOportunidades > 0
+          ? Math.round((funil.vendasConfirmadas / baseVendas) * 100)
+          : 0,
+      detalhe: `${funil.vendasOnline} reserva(s) online · ${funil.vendasPresenciais} reserva(s) na recepção · Volume contratado: ${formatBRL(funil.valorTotalVendas)}`,
     },
   ];
 
@@ -66,15 +79,12 @@ export default function FunilFinanceiroSection({ data }: FunilFinanceiroSectionP
 
   return (
     <div className="space-y-6">
-      {/* Auditoria de Funil */}
       <div className="bg-white rounded-2xl border border-slate-200/80 p-6 sm:p-8 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
           <div>
-            <h2 className="text-xl font-semibold text-slate-900">
-              Auditoria de Funil de Conversão
-            </h2>
+            <h2 className="text-xl font-semibold text-slate-900">Relatório de vendas</h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Rastreamento ponta a ponta: Hóspedes captados vs. Abandonos vs. Reservas confirmadas
+              Desempenho comercial das solicitações, reservas online, vendas de balcão e desistências
             </p>
           </div>
 
@@ -85,7 +95,7 @@ export default function FunilFinanceiroSection({ data }: FunilFinanceiroSectionP
             </span>
             <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 text-amber-800 text-xs font-bold">
               <AlertTriangle className="w-4 h-4" />
-              Abandono: {funil.taxaAbandonoGlobal}%
+              Não concluídas: {funil.taxaAbandonoGlobal}%
             </span>
           </div>
         </div>
@@ -102,9 +112,9 @@ export default function FunilFinanceiroSection({ data }: FunilFinanceiroSectionP
               </div>
               <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
                 <div
-                  className="h-full rounded-full transition-all"
+                  className="h-full rounded-full transition-all duration-500"
                   style={{
-                    width: `${Math.max(4, etapa.perc)}%`,
+                    width: `${etapa.qtd > 0 ? Math.max(4, etapa.perc) : 0}%`,
                     backgroundColor: hotel.corPrincipal,
                   }}
                 />
@@ -115,7 +125,11 @@ export default function FunilFinanceiroSection({ data }: FunilFinanceiroSectionP
         </div>
       </div>
 
-      {/* Conciliação Financeira Segregada */}
+      <div className="flex items-center gap-2.5 pt-1">
+        <Wallet className="w-5 h-5" style={{ color: hotel.corPrincipal }} />
+        <h2 className="text-xl font-semibold text-slate-900">Relatórios do caixa</h2>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-2xs">
           <div className="flex items-center gap-3 mb-4">
@@ -146,7 +160,7 @@ export default function FunilFinanceiroSection({ data }: FunilFinanceiroSectionP
               </strong>
             </div>
             <div className="flex justify-between text-slate-400 pt-1">
-              <span>Participação na receita:</span>
+              <span>Participação no caixa:</span>
               <span>{percDigital}%</span>
             </div>
           </div>
@@ -181,7 +195,7 @@ export default function FunilFinanceiroSection({ data }: FunilFinanceiroSectionP
               </strong>
             </div>
             <div className="flex justify-between text-slate-400 pt-1">
-              <span>Participação na receita:</span>
+              <span>Participação no caixa:</span>
               <span>{percPresencial}%</span>
             </div>
           </div>
@@ -193,7 +207,7 @@ export default function FunilFinanceiroSection({ data }: FunilFinanceiroSectionP
         >
           <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-white/75 mb-1">
-              Caixa Consolidado
+              Relatórios do Caixa
             </p>
             <h3 className="text-lg font-semibold mb-4">Receita Total Confirmada</h3>
             <p className="text-3xl font-bold">{formatBRL(conciliacao.receitaTotalAprovada)}</p>
@@ -208,14 +222,13 @@ export default function FunilFinanceiroSection({ data }: FunilFinanceiroSectionP
         </div>
       </div>
 
-      {/* Extrato de Pagamentos Conciliados */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
         <div className="p-6 border-b border-slate-100">
           <h3 className="text-base font-semibold text-slate-900">
-            Últimas Transações Conciliadas
+            Movimentações Recentes do Caixa
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Histórico auditável de entradas digitais e presenciais
+            Histórico de entradas digitais e presenciais confirmadas
           </p>
         </div>
 

@@ -8,6 +8,12 @@ import {
 } from '@prisma/client';
 import prisma from '@/lib/prisma';
 
+export interface PontoOcupacao {
+  label: string;
+  sublabel: string;
+  percentual: number;
+}
+
 export interface DashboardOverviewData {
   hotel: {
     id: string;
@@ -35,6 +41,20 @@ export interface DashboardOverviewData {
     mediaSemanal: number;
     dias: Array<{ diaSemana: string; dataCurta: string; percentual: number }>;
   };
+  ocupacaoPeriodos: {
+    semana: {
+      media: number;
+      pontos: PontoOcupacao[];
+    };
+    mes: {
+      media: number;
+      pontos: PontoOcupacao[];
+    };
+    trimestre: {
+      media: number;
+      pontos: PontoOcupacao[];
+    };
+  };
   movimentoHoje: {
     checkInsHoje: number;
     checkOutsHoje: number;
@@ -51,6 +71,15 @@ export interface DashboardOverviewData {
     abandonosCheckout: number;
     taxaConversaoGlobal: number;
     taxaAbandonoGlobal: number;
+    totalOportunidades: number;
+    identificacoesConfirmadas: number;
+    reservasIniciadas: number;
+    vendasConfirmadas: number;
+    vendasOnline: number;
+    vendasPresenciais: number;
+    reservasPendentes: number;
+    naoConcluidas: number;
+    valorTotalVendas: number;
   };
   conciliacao: {
     receitaTotalAprovada: number;
@@ -122,6 +151,8 @@ export interface DashboardOverviewData {
   }>;
 }
 
+const HOTEL_TIMEZONE = 'America/Manaus';
+
 const STATUS_CONFIRMADOS: StatusReserva[] = [
   StatusReserva.TAXA_RESERVA,
   StatusReserva.CONFIRMADA_BALCAO,
@@ -138,6 +169,103 @@ function roundCurrency(val: number): number {
   return Math.round(val * 100) / 100;
 }
 
+function roundOneDecimal(val: number): number {
+  return Math.round(val * 10) / 10;
+}
+
+function toHotelDateKey(date: Date): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: HOTEL_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+
+  const year = parts.find((p) => p.type === 'year')?.value ?? '1970';
+  const month = parts.find((p) => p.type === 'month')?.value ?? '01';
+  const day = parts.find((p) => p.type === 'day')?.value ?? '01';
+  return `${year}-${month}-${day}`;
+}
+
+function toPlannedDateKey(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function addDaysToKey(dateKey: string, deltaDays: number): string {
+  const base = new Date(`${dateKey}T12:00:00.000Z`);
+  base.setUTCDate(base.getUTCDate() + deltaDays);
+  return base.toISOString().slice(0, 10);
+}
+
+function formatShortDDMM(dateKey: string): string {
+  const [, month, day] = dateKey.split('-');
+  return `${day}/${month}`;
+}
+
+function getMonthPrefix(year: number, monthIndexZero: number): string {
+  const d = new Date(Date.UTC(year, monthIndexZero, 1, 12, 0, 0));
+  return d.toISOString().slice(0, 7);
+}
+
+function getDaysInMonth(year: number, monthIndexZero: number): number {
+  return new Date(Date.UTC(year, monthIndexZero + 1, 0)).getUTCDate();
+}
+
+interface ReservaOcupacaoRef {
+  quartoId: string;
+  status: StatusReserva;
+  inPrevKey: string;
+  outPrevKey: string;
+  inRealKey: string | null;
+  outRealKey: string | null;
+}
+
+function contarQuartosOcupadosNoDia(
+  dayKey: string,
+  hojeKey: string,
+  quartosOcupadosAgoraIds: Set<string>,
+  reservasConfirmadas: ReservaOcupacaoRef[]
+): number {
+  const ocupados = new Set<string>();
+
+  if (dayKey === hojeKey) {
+    quartosOcupadosAgoraIds.forEach((id) => ocupados.add(id));
+  }
+
+  for (const r of reservasConfirmadas) {
+    if (r.status === StatusReserva.EM_ANDAMENTO) {
+      const startAtivo = r.inRealKey && r.inRealKey < r.inPrevKey ? r.inRealKey : r.inRealKey || r.inPrevKey;
+      const endAtivo = r.outPrevKey > hojeKey ? r.outPrevKey : addDaysToKey(hojeKey, 1);
+      if (dayKey >= startAtivo && dayKey < endAtivo) {
+        ocupados.add(r.quartoId);
+        continue;
+      }
+    }
+
+    if (r.status === StatusReserva.FINALIZADA && r.inRealKey && r.outRealKey) {
+      if (r.inRealKey === r.outRealKey) {
+        if (dayKey === r.inRealKey && dayKey !== hojeKey) {
+          ocupados.add(r.quartoId);
+        }
+        continue;
+      }
+      if (dayKey >= r.inRealKey && dayKey < r.outRealKey) {
+        ocupados.add(r.quartoId);
+        continue;
+      }
+    }
+
+    if (dayKey >= r.inPrevKey && dayKey < r.outPrevKey) {
+      if (r.status === StatusReserva.FINALIZADA && r.outRealKey && dayKey >= r.outRealKey) {
+        continue;
+      }
+      ocupados.add(r.quartoId);
+    }
+  }
+
+  return ocupados.size;
+}
+
 export class AdminDashboardService {
   async obterDadosCompletos(
     slug: string,
@@ -150,17 +278,13 @@ export class AdminDashboardService {
     if (!hotel) return null;
 
     const agora = new Date();
-    const inicioHoje = new Date(
-      Date.UTC(agora.getUTCFullYear(), agora.getUTCMonth(), agora.getUTCDate(), 0, 0, 0)
-    );
-    const fimHoje = new Date(
-      Date.UTC(agora.getUTCFullYear(), agora.getUTCMonth(), agora.getUTCDate(), 23, 59, 59)
-    );
+    const hojeKey = toHotelDateKey(agora);
+    const [anoAtualStr, mesAtualStr] = hojeKey.split('-');
+    const anoAtual = Number(anoAtualStr);
+    const mesIndexAtual = Number(mesAtualStr) - 1;
 
-    const inicioMesAtual = new Date(Date.UTC(agora.getUTCFullYear(), agora.getUTCMonth(), 1));
-    const inicioMesAnterior = new Date(
-      Date.UTC(agora.getUTCFullYear(), agora.getUTCMonth() - 1, 1)
-    );
+    const mesAtualPrefix = getMonthPrefix(anoAtual, mesIndexAtual);
+    const mesAnteriorPrefix = getMonthPrefix(anoAtual, mesIndexAtual - 1);
 
     const [quartos, reservas, leads, pagamentosAprovados, consumos, funcionarios] =
       await Promise.all([
@@ -175,7 +299,6 @@ export class AdminDashboardService {
             quarto: true,
           },
           orderBy: { criadoEm: 'desc' },
-          take: 150,
         }),
         prisma.lead.findMany({
           where: { hotelId: hotel.id },
@@ -185,13 +308,20 @@ export class AdminDashboardService {
             },
           },
           orderBy: { criadoEm: 'desc' },
-          take: 200,
         }),
         prisma.pagamento.findMany({
-          where: { hotelId: hotel.id, status: 'APROVADO' },
+          where: {
+            hotelId: hotel.id,
+            status: 'APROVADO',
+            reserva: {
+              status: { not: StatusReserva.CANCELADA },
+            },
+          },
           include: {
             reserva: {
               select: {
+                id: true,
+                status: true,
                 codigoLocalizador: true,
                 origem: true,
                 lead: { select: { nome: true } },
@@ -201,7 +331,12 @@ export class AdminDashboardService {
           orderBy: { criadoEm: 'desc' },
         }),
         prisma.consumo.findMany({
-          where: { hotelId: hotel.id },
+          where: {
+            hotelId: hotel.id,
+            reserva: {
+              status: { not: StatusReserva.CANCELADA },
+            },
+          },
         }),
         cargoSolicitante === CargoFuncionario.ADMIN
           ? prisma.funcionario.findMany({
@@ -222,108 +357,345 @@ export class AdminDashboardService {
 
     const totalQuartos = quartos.length;
 
-    const quartosComReservaHojeIds = new Set(
-      reservas
-        .filter(
-          (r) =>
-            STATUS_CONFIRMADOS.includes(r.status) &&
-            r.status !== StatusReserva.FINALIZADA &&
-            r.checkInPrevisto <= fimHoje &&
-            r.checkOutPrevisto > inicioHoje
-        )
-        .map((r) => r.quartoId)
-    );
+    const reservasOcupacao: ReservaOcupacaoRef[] = reservas
+      .filter((r) => STATUS_CONFIRMADOS.includes(r.status))
+      .map((r) => ({
+        quartoId: r.quartoId,
+        status: r.status,
+        inPrevKey: toPlannedDateKey(r.checkInPrevisto),
+        outPrevKey: toPlannedDateKey(r.checkOutPrevisto),
+        inRealKey: r.checkInReal ? toHotelDateKey(r.checkInReal) : null,
+        outRealKey: r.checkOutReal ? toHotelDateKey(r.checkOutReal) : null,
+      }));
 
-    quartos.forEach((q) => {
-      if (q.status === StatusQuarto.OCUPADO || q.status === StatusQuarto.RESERVADO) {
-        quartosComReservaHojeIds.add(q.id);
+    const quartosOcupadosAgoraIds = new Set<string>();
+
+    reservasOcupacao.forEach((r) => {
+      if (r.status === StatusReserva.EM_ANDAMENTO) {
+        quartosOcupadosAgoraIds.add(r.quartoId);
+        return;
+      }
+
+      if (
+        (r.status === StatusReserva.TAXA_RESERVA ||
+          r.status === StatusReserva.CONFIRMADA_BALCAO) &&
+        r.inPrevKey <= hojeKey &&
+        r.outPrevKey > hojeKey
+      ) {
+        quartosOcupadosAgoraIds.add(r.quartoId);
       }
     });
 
-    const quartosOcupadosHoje = Math.min(totalQuartos, quartosComReservaHojeIds.size);
-    const quartosManutencao = quartos.filter((q) => q.status === StatusQuarto.MANUTENCAO).length;
+    quartos.forEach((q) => {
+      if (q.status === StatusQuarto.OCUPADO || q.status === StatusQuarto.RESERVADO) {
+        quartosOcupadosAgoraIds.add(q.id);
+      }
+    });
+
+    const quartosOcupadosHoje = Math.min(totalQuartos, quartosOcupadosAgoraIds.size);
+    const quartosManutencao = quartos.filter(
+      (q) => q.status === StatusQuarto.MANUTENCAO && !quartosOcupadosAgoraIds.has(q.id)
+    ).length;
     const quartosDisponiveis = Math.max(
       0,
       totalQuartos - quartosOcupadosHoje - quartosManutencao
     );
     const taxaOcupacao =
-      totalQuartos > 0 ? Math.round((quartosOcupadosHoje / totalQuartos) * 100) : 0;
-
-    const faturamentoMes = roundCurrency(
-      pagamentosAprovados
-        .filter((p) => p.criadoEm >= inicioMesAtual)
-        .reduce((acc, p) => acc + Number(p.valor), 0)
-    );
-    const faturamentoMesAnterior = roundCurrency(
-      pagamentosAprovados
-        .filter((p) => p.criadoEm >= inicioMesAnterior && p.criadoEm < inicioMesAtual)
-        .reduce((acc, p) => acc + Number(p.valor), 0)
-    );
-
-    const novosLeadsMes = leads.filter((l) => l.criadoEm >= inicioMesAtual).length;
-    const leadsMesAnterior = leads.filter(
-      (l) => l.criadoEm >= inicioMesAnterior && l.criadoEm < inicioMesAtual
-    ).length;
-
-    const reservasConfirmadasMes = reservas.filter(
-      (r) => r.criadoEm >= inicioMesAtual && STATUS_CONFIRMADOS.includes(r.status)
-    ).length;
-    const reservasMesAnterior = reservas.filter(
-      (r) =>
-        r.criadoEm >= inicioMesAnterior &&
-        r.criadoEm < inicioMesAtual &&
-        STATUS_CONFIRMADOS.includes(r.status)
-    ).length;
+      totalQuartos > 0 ? roundOneDecimal((quartosOcupadosHoje / totalQuartos) * 100) : 0;
 
     const nomesDias = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
-    const diasSemana: Array<{ diaSemana: string; dataCurta: string; percentual: number }> = [];
+    const pontosSemana: PontoOcupacao[] = [];
 
     for (let offset = 6; offset >= 0; offset--) {
-      const refStart = new Date(inicioHoje.getTime() - offset * 24 * 60 * 60 * 1000);
-      const refEnd = new Date(refStart.getTime() + 23 * 60 * 60 * 1000);
-
-      const ocupadosDia = new Set(
-        reservas
-          .filter(
-            (r) =>
-              STATUS_CONFIRMADOS.includes(r.status) &&
-              r.checkInPrevisto <= refEnd &&
-              r.checkOutPrevisto > refStart
-          )
-          .map((r) => r.quartoId)
-      );
-
-      if (offset === 0) {
-        quartosComReservaHojeIds.forEach((id) => ocupadosDia.add(id));
-      }
+      const dayKey = addDaysToKey(hojeKey, -offset);
+      const dtNoon = new Date(`${dayKey}T12:00:00.000Z`);
+      const qtdOcupados =
+        offset === 0
+          ? quartosOcupadosHoje
+          : Math.min(
+              totalQuartos,
+              contarQuartosOcupadosNoDia(
+                dayKey,
+                hojeKey,
+                quartosOcupadosAgoraIds,
+                reservasOcupacao
+              )
+            );
 
       const perc =
-        totalQuartos > 0 ? Math.min(100, Math.round((ocupadosDia.size / totalQuartos) * 100)) : 0;
+        totalQuartos > 0 ? Math.min(100, roundOneDecimal((qtdOcupados / totalQuartos) * 100)) : 0;
 
-      diasSemana.push({
-        diaSemana: nomesDias[refStart.getUTCDay()],
-        dataCurta: `${String(refStart.getUTCDate()).padStart(2, '0')}/${String(refStart.getUTCMonth() + 1).padStart(2, '0')}`,
+      pontosSemana.push({
+        label: nomesDias[dtNoon.getUTCDay()],
+        sublabel: formatShortDDMM(dayKey),
         percentual: perc,
       });
     }
 
     const mediaSemanal =
-      diasSemana.length > 0
-        ? Math.round(diasSemana.reduce((acc, d) => acc + d.percentual, 0) / diasSemana.length)
+      pontosSemana.length > 0
+        ? roundOneDecimal(
+            pontosSemana.reduce((acc, d) => acc + d.percentual, 0) / pontosSemana.length
+          )
         : 0;
 
-    const checkInsHoje = reservas.filter(
-      (r) =>
+    const pontosMes: PontoOcupacao[] = [];
+    for (let w = 3; w >= 0; w--) {
+      const startOffset = w * 7 + 6;
+      const endOffset = w * 7;
+      const startKey = addDaysToKey(hojeKey, -startOffset);
+      const endKey = addDaysToKey(hojeKey, -endOffset);
+
+      let quartosDiaAcumulados = 0;
+      for (let d = startOffset; d >= endOffset; d--) {
+        const currentKey = addDaysToKey(hojeKey, -d);
+        quartosDiaAcumulados +=
+          d === 0
+            ? quartosOcupadosHoje
+            : Math.min(
+                totalQuartos,
+                contarQuartosOcupadosNoDia(
+                  currentKey,
+                  hojeKey,
+                  quartosOcupadosAgoraIds,
+                  reservasOcupacao
+                )
+              );
+      }
+
+      const capacidadeJanela = totalQuartos * 7;
+      const rawPerc = capacidadeJanela > 0 ? (quartosDiaAcumulados / capacidadeJanela) * 100 : 0;
+      const perc =
+        quartosDiaAcumulados > 0 ? Math.min(100, Math.max(0.1, roundOneDecimal(rawPerc))) : 0;
+
+      pontosMes.push({
+        label: `Semana ${4 - w}`,
+        sublabel: `${formatShortDDMM(startKey)}–${formatShortDDMM(endKey)}`,
+        percentual: perc,
+      });
+    }
+
+    const mediaMensal =
+      pontosMes.length > 0
+        ? roundOneDecimal(pontosMes.reduce((acc, p) => acc + p.percentual, 0) / pontosMes.length)
+        : 0;
+
+    const pontosTrimestre: PontoOcupacao[] = [];
+    for (let m = 2; m >= 0; m--) {
+      const refDate = new Date(Date.UTC(anoAtual, mesIndexAtual - m, 1, 12, 0, 0));
+      const rYear = refDate.getUTCFullYear();
+      const rMonthIdx = refDate.getUTCMonth();
+      const totalDiasMes = getDaysInMonth(rYear, rMonthIdx);
+      const prefix = getMonthPrefix(rYear, rMonthIdx);
+
+      let quartosDiaMes = 0;
+      for (let dia = 1; dia <= totalDiasMes; dia++) {
+        const dKey = `${prefix}-${String(dia).padStart(2, '0')}`;
+        quartosDiaMes +=
+          dKey === hojeKey
+            ? quartosOcupadosHoje
+            : Math.min(
+                totalQuartos,
+                contarQuartosOcupadosNoDia(
+                  dKey,
+                  hojeKey,
+                  quartosOcupadosAgoraIds,
+                  reservasOcupacao
+                )
+              );
+      }
+
+      const capacidadeMes = totalQuartos * totalDiasMes;
+      const rawPerc = capacidadeMes > 0 ? (quartosDiaMes / capacidadeMes) * 100 : 0;
+      const perc =
+        quartosDiaMes > 0 ? Math.min(100, Math.max(0.1, roundOneDecimal(rawPerc))) : 0;
+
+      const nomeMesCurto = new Intl.DateTimeFormat('pt-BR', {
+        month: 'short',
+        timeZone: 'UTC',
+      })
+        .format(refDate)
+        .replace('.', '');
+
+      pontosTrimestre.push({
+        label: nomeMesCurto.charAt(0).toUpperCase() + nomeMesCurto.slice(1),
+        sublabel: `${String(rMonthIdx + 1).padStart(2, '0')}/${String(rYear).slice(-2)}`,
+        percentual: perc,
+      });
+    }
+
+    const mediaTrimestral =
+      pontosTrimestre.length > 0
+        ? roundOneDecimal(
+            pontosTrimestre.reduce((acc, p) => acc + p.percentual, 0) / pontosTrimestre.length
+          )
+        : 0;
+
+    const checkInsHojeIds = new Set<string>();
+    const checkOutsHojeIds = new Set<string>();
+
+    reservas.forEach((r) => {
+      if (r.status === StatusReserva.CANCELADA) return;
+
+      const inRealHoje = r.checkInReal ? toHotelDateKey(r.checkInReal) === hojeKey : false;
+      const outRealHoje = r.checkOutReal ? toHotelDateKey(r.checkOutReal) === hojeKey : false;
+
+      const inPrevHoje =
         STATUS_CONFIRMADOS.includes(r.status) &&
-        r.checkInPrevisto >= inicioHoje &&
-        r.checkInPrevisto <= fimHoje
+        toPlannedDateKey(r.checkInPrevisto) === hojeKey;
+      const outPrevHoje =
+        STATUS_CONFIRMADOS.includes(r.status) &&
+        toPlannedDateKey(r.checkOutPrevisto) === hojeKey;
+
+      if (inRealHoje || inPrevHoje) {
+        checkInsHojeIds.add(r.id);
+      }
+
+      if (outRealHoje || outPrevHoje) {
+        checkOutsHojeIds.add(r.id);
+      }
+    });
+
+    const checkInsHoje = checkInsHojeIds.size;
+    const checkOutsHoje = checkOutsHojeIds.size;
+
+    let receitaDigitalSinais = 0;
+    let receitaDigitalPix = 0;
+    let receitaDigitalCartao = 0;
+    let receitaPresencialBalcaoSaldos = 0;
+    let pagamentosConsumoExtra = 0;
+
+    let faturamentoMes = 0;
+    let faturamentoMesAnterior = 0;
+
+    const somaPagamentosPorReserva = new Map<string, number>();
+
+    pagamentosAprovados.forEach((p) => {
+      const val = Number(p.valor);
+      const mesPagamento = toHotelDateKey(p.criadoEm).slice(0, 7);
+
+      somaPagamentosPorReserva.set(
+        p.reservaId,
+        roundCurrency((somaPagamentosPorReserva.get(p.reservaId) || 0) + val)
+      );
+
+      if (mesPagamento === mesAtualPrefix) {
+        faturamentoMes += val;
+      } else if (mesPagamento === mesAnteriorPrefix) {
+        faturamentoMesAnterior += val;
+      }
+
+      const isDigital =
+        p.reserva.origem === OrigemReserva.ONLINE && p.tipo === TipoPagamento.SINAL_30;
+
+      if (isDigital) {
+        receitaDigitalSinais += val;
+        if (p.metodo === MetodoPagamento.PIX) {
+          receitaDigitalPix += val;
+        } else {
+          receitaDigitalCartao += val;
+        }
+      } else if (p.tipo === TipoPagamento.CONSUMO_EXTRA) {
+        pagamentosConsumoExtra += val;
+      } else {
+        receitaPresencialBalcaoSaldos += val;
+      }
+    });
+
+    reservas.forEach((r) => {
+      if (!STATUS_CONFIRMADOS.includes(r.status)) return;
+
+      const pagoReserva = Number(r.valorPago);
+      const pagoNosRegistros = somaPagamentosPorReserva.get(r.id) || 0;
+      const diferencaNaoRegistrada = roundCurrency(pagoReserva - pagoNosRegistros);
+
+      if (diferencaNaoRegistrada >= 0.01) {
+        const mesCriacao = toHotelDateKey(r.criadoEm).slice(0, 7);
+        if (mesCriacao === mesAtualPrefix) {
+          faturamentoMes += diferencaNaoRegistrada;
+        } else if (mesCriacao === mesAnteriorPrefix) {
+          faturamentoMesAnterior += diferencaNaoRegistrada;
+        }
+
+        if (r.origem === OrigemReserva.ONLINE && r.status === StatusReserva.TAXA_RESERVA) {
+          receitaDigitalSinais += diferencaNaoRegistrada;
+          receitaDigitalPix += diferencaNaoRegistrada;
+        } else {
+          receitaPresencialBalcaoSaldos += diferencaNaoRegistrada;
+        }
+      }
+    });
+
+    const totalConsumosLancados = consumos.reduce((acc, c) => acc + Number(c.valorTotal), 0);
+    const consumosNaoPagosDireto = Math.max(0, totalConsumosLancados - pagamentosConsumoExtra);
+
+    if (consumosNaoPagosDireto > 0) {
+      consumos.forEach((c) => {
+        const mesConsumo = toHotelDateKey(c.criadoEm).slice(0, 7);
+        const valConsumo = Number(c.valorTotal);
+        if (mesConsumo === mesAtualPrefix) {
+          faturamentoMes += valConsumo;
+        } else if (mesConsumo === mesAnteriorPrefix) {
+          faturamentoMesAnterior += valConsumo;
+        }
+      });
+      if (pagamentosConsumoExtra > 0) {
+        pagamentosAprovados
+          .filter((p) => p.tipo === TipoPagamento.CONSUMO_EXTRA)
+          .forEach((p) => {
+            const mesPag = toHotelDateKey(p.criadoEm).slice(0, 7);
+            const valPag = Number(p.valor);
+            if (mesPag === mesAtualPrefix) {
+              faturamentoMes -= valPag;
+            } else if (mesPag === mesAnteriorPrefix) {
+              faturamentoMesAnterior -= valPag;
+            }
+          });
+      }
+    }
+
+    faturamentoMes = roundCurrency(Math.max(0, faturamentoMes));
+    faturamentoMesAnterior = roundCurrency(Math.max(0, faturamentoMesAnterior));
+
+    const receitaConsumosExtras = roundCurrency(
+      Math.max(pagamentosConsumoExtra, totalConsumosLancados)
+    );
+    receitaPresencialBalcaoSaldos = roundCurrency(receitaPresencialBalcaoSaldos);
+    const receitaPresencialTotal = roundCurrency(
+      receitaPresencialBalcaoSaldos + receitaConsumosExtras
+    );
+    receitaDigitalSinais = roundCurrency(receitaDigitalSinais);
+    receitaDigitalPix = roundCurrency(receitaDigitalPix);
+    receitaDigitalCartao = roundCurrency(receitaDigitalCartao);
+    const receitaTotalAprovada = roundCurrency(receitaDigitalSinais + receitaPresencialTotal);
+
+    const previsaoSaldoCheckin70 = roundCurrency(
+      reservas
+        .filter(
+          (r) =>
+            r.status === StatusReserva.TAXA_RESERVA ||
+            r.status === StatusReserva.CONFIRMADA_BALCAO ||
+            r.status === StatusReserva.EM_ANDAMENTO
+        )
+        .reduce((acc, r) => acc + Math.max(0, Number(r.valorTotal) - Number(r.valorPago)), 0)
+    );
+
+    const novosLeadsMes = leads.filter(
+      (l) => toHotelDateKey(l.criadoEm).slice(0, 7) === mesAtualPrefix
+    ).length;
+    const leadsMesAnterior = leads.filter(
+      (l) => toHotelDateKey(l.criadoEm).slice(0, 7) === mesAnteriorPrefix
     ).length;
 
-    const checkOutsHoje = reservas.filter(
+    const reservasConfirmadasMes = reservas.filter(
       (r) =>
-        STATUS_CONFIRMADOS.includes(r.status) &&
-        r.checkOutPrevisto >= inicioHoje &&
-        r.checkOutPrevisto <= fimHoje
+        toHotelDateKey(r.criadoEm).slice(0, 7) === mesAtualPrefix &&
+        STATUS_CONFIRMADOS.includes(r.status)
+    ).length;
+    const reservasMesAnterior = reservas.filter(
+      (r) =>
+        toHotelDateKey(r.criadoEm).slice(0, 7) === mesAnteriorPrefix &&
+        STATUS_CONFIRMADOS.includes(r.status)
     ).length;
 
     const totalLeads = leads.length;
@@ -333,53 +705,42 @@ export class AdminDashboardService {
       l.reservas.some((r) => STATUS_CONFIRMADOS.includes(r.status))
     ).length;
 
-    const abandonosPreOtp = Math.max(0, totalLeads - leadsEmailValidado);
-    const abandonosCheckout = Math.max(0, leadsEmailValidado - leadsConvertidos);
+    const leadsSemReserva = leads.filter((l) => l.reservas.length === 0).length;
+    const leadsSemOtp = leads.filter((l) => !l.emailValidado && l.reservas.length === 0).length;
+    const leadsValidadosSemReserva = Math.max(0, leadsSemReserva - leadsSemOtp);
+
+    const reservasIniciadas = reservas.length;
+    const vendasConfirmadasLista = reservas.filter((r) =>
+      STATUS_CONFIRMADOS.includes(r.status)
+    );
+    const vendasConfirmadas = vendasConfirmadasLista.length;
+    const vendasOnline = vendasConfirmadasLista.filter(
+      (r) => r.origem === OrigemReserva.ONLINE
+    ).length;
+    const vendasPresenciais = vendasConfirmadasLista.filter(
+      (r) => r.origem === OrigemReserva.BALCAO
+    ).length;
+    const reservasPendentes = reservas.filter(
+      (r) => r.status === StatusReserva.PENDENTE
+    ).length;
+    const reservasNaoConcluidas = Math.max(0, reservasIniciadas - vendasConfirmadas);
+
+    const totalOportunidades = reservasIniciadas + leadsSemReserva;
+    const identificacoesConfirmadas = Math.max(0, totalOportunidades - leadsSemOtp);
+    const naoConcluidas = Math.max(0, totalOportunidades - vendasConfirmadas);
+    const abandonosPreOtp = leadsSemOtp;
+    const abandonosCheckout = leadsValidadosSemReserva + reservasNaoConcluidas;
+
+    const valorTotalVendas = roundCurrency(
+      vendasConfirmadasLista.reduce((acc, r) => acc + Number(r.valorTotal), 0)
+    );
+
     const taxaConversaoGlobal =
-      totalLeads > 0 ? Math.round((leadsConvertidos / totalLeads) * 1000) / 10 : 0;
+      totalOportunidades > 0
+        ? roundOneDecimal((vendasConfirmadas / totalOportunidades) * 100)
+        : 0;
     const taxaAbandonoGlobal =
-      totalLeads > 0 ? Math.round(((totalLeads - leadsConvertidos) / totalLeads) * 1000) / 10 : 0;
-
-    let receitaDigitalSinais = 0;
-    let receitaDigitalPix = 0;
-    let receitaDigitalCartao = 0;
-    let receitaPresencialBalcaoSaldos = 0;
-    let pagamentosConsumoExtra = 0;
-
-    pagamentosAprovados.forEach((p) => {
-      const val = Number(p.valor);
-      const isDigital =
-        p.tipo === TipoPagamento.SINAL_30 && p.reserva.origem === OrigemReserva.ONLINE;
-
-      if (isDigital) {
-        receitaDigitalSinais += val;
-        if (p.metodo === MetodoPagamento.PIX) receitaDigitalPix += val;
-        else receitaDigitalCartao += val;
-      } else if (p.tipo === TipoPagamento.CONSUMO_EXTRA) {
-        pagamentosConsumoExtra += val;
-      } else {
-        receitaPresencialBalcaoSaldos += val;
-      }
-    });
-
-    const totalConsumosLancados = consumos.reduce((acc, c) => acc + Number(c.valorTotal), 0);
-    const receitaConsumosExtras = roundCurrency(
-      Math.max(pagamentosConsumoExtra, totalConsumosLancados)
-    );
-    const receitaPresencialTotal = roundCurrency(
-      receitaPresencialBalcaoSaldos + receitaConsumosExtras
-    );
-    receitaDigitalSinais = roundCurrency(receitaDigitalSinais);
-    const receitaTotalAprovada = roundCurrency(receitaDigitalSinais + receitaPresencialTotal);
-
-    const previsaoSaldoCheckin70 = roundCurrency(
-      reservas
-        .filter(
-          (r) =>
-            r.status === StatusReserva.TAXA_RESERVA || r.status === StatusReserva.EM_ANDAMENTO
-        )
-        .reduce((acc, r) => acc + Math.max(0, Number(r.valorTotal) - Number(r.valorPago)), 0)
-    );
+      totalOportunidades > 0 ? roundOneDecimal(100 - taxaConversaoGlobal) : 0;
 
     return {
       hotel: {
@@ -406,7 +767,25 @@ export class AdminDashboardService {
       },
       ocupacaoSemanal: {
         mediaSemanal,
-        dias: diasSemana,
+        dias: pontosSemana.map((p) => ({
+          diaSemana: p.label,
+          dataCurta: p.sublabel,
+          percentual: p.percentual,
+        })),
+      },
+      ocupacaoPeriodos: {
+        semana: {
+          media: mediaSemanal,
+          pontos: pontosSemana,
+        },
+        mes: {
+          media: mediaMensal,
+          pontos: pontosMes,
+        },
+        trimestre: {
+          media: mediaTrimestral,
+          pontos: pontosTrimestre,
+        },
       },
       movimentoHoje: {
         checkInsHoje,
@@ -424,17 +803,26 @@ export class AdminDashboardService {
         abandonosCheckout,
         taxaConversaoGlobal,
         taxaAbandonoGlobal,
+        totalOportunidades,
+        identificacoesConfirmadas,
+        reservasIniciadas,
+        vendasConfirmadas,
+        vendasOnline,
+        vendasPresenciais,
+        reservasPendentes,
+        naoConcluidas,
+        valorTotalVendas,
       },
       conciliacao: {
         receitaTotalAprovada,
         receitaDigitalSinais,
-        receitaDigitalPix: roundCurrency(receitaDigitalPix),
-        receitaDigitalCartao: roundCurrency(receitaDigitalCartao),
+        receitaDigitalPix,
+        receitaDigitalCartao,
         receitaPresencialTotal,
-        receitaPresencialBalcaoSaldos: roundCurrency(receitaPresencialBalcaoSaldos),
+        receitaPresencialBalcaoSaldos,
         receitaConsumosExtras,
         previsaoSaldoCheckin70,
-        ultimosPagamentos: pagamentosAprovados.slice(0, 15).map((p) => ({
+        ultimosPagamentos: pagamentosAprovados.slice(0, 20).map((p) => ({
           id: p.id,
           codigoReserva: p.reserva.codigoLocalizador || 'BALCAO',
           hospedeNome: p.reserva.lead.nome,
@@ -448,7 +836,7 @@ export class AdminDashboardService {
           criadoEmISO: p.criadoEm.toISOString(),
         })),
       },
-      reservas: reservas.map((r) => {
+      reservas: reservas.slice(0, 200).map((r) => {
         const total = Number(r.valorTotal);
         const pago = Number(r.valorPago);
         return {
@@ -470,7 +858,7 @@ export class AdminDashboardService {
           criadoEmISO: r.criadoEm.toISOString(),
         };
       }),
-      leads: leads.map((l) => {
+      leads: leads.slice(0, 200).map((l) => {
         const possuiConfirmada = l.reservas.some((r) => STATUS_CONFIRMADOS.includes(r.status));
         const etapaFunil = possuiConfirmada
           ? 'CONVERTIDO'
