@@ -15,9 +15,13 @@ const usuarioSchema = z
 
 export const adminLoginSchema = z
   .object({
-    slug: z.string().trim().min(2, 'Identificador do hotel inválido.'),
+    slug: z.string().trim().min(2, 'Identificador do hotel inválido.').max(80),
     usuario: usuarioSchema,
-    senha: z.string().min(6, 'A senha deve ter no mínimo 6 caracteres.'),
+    senha: z
+      .string()
+      .min(6, 'A senha deve ter no mínimo 6 caracteres.')
+      .max(72, 'A senha excede o limite permitido.'),
+    lembrarMe: z.boolean().optional(),
   })
   .strict();
 
