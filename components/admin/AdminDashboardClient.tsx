@@ -19,9 +19,11 @@ import {
   Menu,
   X,
   Loader2,
+  ShieldAlert,
 } from 'lucide-react';
 import { CargoFuncionario } from '@prisma/client';
 import { DashboardOverviewData } from '@/services/admin-dashboard.service';
+import { createReservaBalcaoSchema } from '@/schemas/admin.schema';
 import OverviewSection from './ui/OverviewSection';
 import FunilFinanceiroSection from './ui/FunilFinanceiroSection';
 import ReservasLeadsSection from './ui/ReservasLeadsSection';
@@ -44,6 +46,10 @@ interface AdminDashboardClientProps {
   data: DashboardOverviewData;
 }
 
+type ErrosReservaCampos = Partial<
+  Record<'nome' | 'email' | 'whatsapp' | 'quartoId' | 'checkIn' | 'checkOut', string>
+>;
+
 function getLocalTodayISO(): string {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/Manaus',
@@ -58,27 +64,56 @@ function getLocalTodayISO(): string {
   return `${year}-${month}-${day}`;
 }
 
+function formatarTelefoneInput(valor: string): string {
+  const digitos = valor.replace(/\D/g, '').slice(0, 11);
+  if (digitos.length === 0) return '';
+  if (digitos.length <= 2) return `(${digitos}`;
+  if (digitos.length <= 6) return `(${digitos.slice(0, 2)}) ${digitos.slice(2)}`;
+  if (digitos.length <= 10) {
+    return `(${digitos.slice(0, 2)}) ${digitos.slice(2, 6)}-${digitos.slice(6)}`;
+  }
+  return `(${digitos.slice(0, 2)}) ${digitos.slice(2, 7)}-${digitos.slice(7)}`;
+}
+
+function formatBRL(val: number): string {
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  }).format(val);
+}
+
 export default function AdminDashboardClient({
   usuario,
   data,
 }: AdminDashboardClientProps) {
   const router = useRouter();
+  const hojeISO = useMemo(() => getLocalTodayISO(), []);
+
   const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const quartoDisponivelPadrao = useMemo(
+    () =>
+      data.quartos.find((q) => q.status === 'DISPONIVEL')?.id ||
+      data.quartos[0]?.id ||
+      '',
+    [data.quartos]
+  );
 
   const [modalReservaOpen, setModalReservaOpen] = useState(false);
   const [novoNome, setNovoNome] = useState('');
   const [novoEmail, setNovoEmail] = useState('');
   const [novoWhats, setNovoWhats] = useState('');
-  const [novoQuartoId, setNovoQuartoId] = useState(data.quartos[0]?.id || '');
-  const [novoCheckIn, setNovoCheckIn] = useState('');
+  const [novoQuartoId, setNovoQuartoId] = useState(quartoDisponivelPadrao);
+  const [novoCheckIn, setNovoCheckIn] = useState(hojeISO);
   const [novoCheckOut, setNovoCheckOut] = useState('');
   const [novoMetodo, setNovoMetodo] = useState<
     'PIX' | 'CARTAO_CREDITO' | 'CARTAO_DEBITO' | 'DINHEIRO'
   >('PIX');
   const [salvandoReserva, setSalvandoReserva] = useState(false);
   const [erroModal, setErroModal] = useState<string | null>(null);
+  const [errosCampos, setErrosCampos] = useState<ErrosReservaCampos>({});
 
   useEffect(() => {
     const handleWindowFocus = () => {
@@ -96,6 +131,28 @@ export default function AdminDashboardClient({
     setMobileMenuOpen(false);
     router.refresh();
   };
+
+  const abrirModalNovaReserva = () => {
+    setNovoQuartoId(quartoDisponivelPadrao);
+    setNovoCheckIn(hojeISO);
+    setErroModal(null);
+    setErrosCampos({});
+    setModalReservaOpen(true);
+  };
+
+  const resumoEstadiaModal = useMemo(() => {
+    if (!novoCheckIn || !novoCheckOut) return null;
+    const inicio = new Date(`${novoCheckIn}T12:00:00.000Z`);
+    const fim = new Date(`${novoCheckOut}T12:00:00.000Z`);
+    const dias = Math.round(
+      (fim.getTime() - inicio.getTime()) / (1000 * 60 * 60 * 24)
+    );
+    if (dias <= 0 || dias > 60) return null;
+    const quarto = data.quartos.find((q) => q.id === novoQuartoId);
+    if (!quarto) return null;
+    const total = Math.round(quarto.valorDiaria * dias * 100) / 100;
+    return { dias, total };
+  }, [data.quartos, novoCheckIn, novoCheckOut, novoQuartoId]);
 
   const primeiroNome = usuario.nome.split(' ')[0];
   const iniciais = usuario.nome
@@ -133,28 +190,74 @@ export default function AdminDashboardClient({
 
   const handleCriarReservaBalcao = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSalvandoReserva(true);
     setErroModal(null);
 
-    try {
-      const quartoSelecionado = novoQuartoId || data.quartos[0]?.id || '';
-      const res = await fetch(`/api/admin/${encodeURIComponent(data.hotel.slug)}/reservas`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          nome: novoNome,
-          email: novoEmail,
-          whatsapp: novoWhats,
-          quartoId: quartoSelecionado,
-          checkIn: novoCheckIn,
-          checkOut: novoCheckOut,
-          metodoPagamento: novoMetodo,
-          pagoIntegralNoAto: true,
-        }),
-      });
+    const payloadBruto = {
+      nome: novoNome,
+      email: novoEmail,
+      whatsapp: novoWhats,
+      quartoId: novoQuartoId || quartoDisponivelPadrao,
+      checkIn: novoCheckIn,
+      checkOut: novoCheckOut,
+      metodoPagamento: novoMetodo,
+      pagoIntegralNoAto: true,
+    };
 
-      const json = await res.json();
+    const validacao = createReservaBalcaoSchema.safeParse(payloadBruto);
+    if (!validacao.success) {
+      const novosErros: ErrosReservaCampos = {};
+      for (const issue of validacao.error.issues) {
+        const campo = issue.path[0] as keyof ErrosReservaCampos | undefined;
+        if (campo && !novosErros[campo]) {
+          novosErros[campo] = issue.message;
+        }
+      }
+      setErrosCampos(novosErros);
+      setErroModal('Corrija os campos destacados antes de confirmar a reserva.');
+      return;
+    }
+
+    if (validacao.data.checkIn < hojeISO) {
+      setErrosCampos({
+        checkIn: 'A data de entrada não pode ser anterior a hoje.',
+      });
+      setErroModal('Verifique a data de entrada informada.');
+      return;
+    }
+
+    const quartoEscolhido = data.quartos.find(
+      (q) => q.id === validacao.data.quartoId
+    );
+    if (quartoEscolhido?.status === 'MANUTENCAO') {
+      setErrosCampos({
+        quartoId: 'Este quarto está em manutenção. Escolha outra acomodação.',
+      });
+      setErroModal('Acomodação indisponível para reserva.');
+      return;
+    }
+
+    setErrosCampos({});
+    setSalvandoReserva(true);
+
+    try {
+      const res = await fetch(
+        `/api/admin/${encodeURIComponent(data.hotel.slug)}/reservas`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payloadBruto),
+        }
+      );
+
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        field?: keyof ErrosReservaCampos;
+      };
+
       if (!res.ok) {
+        if (json.field) {
+          setErrosCampos({ [json.field]: json.error || 'Valor inválido.' });
+        }
         setErroModal(json.error || 'Erro ao registrar reserva.');
         return;
       }
@@ -163,13 +266,15 @@ export default function AdminDashboardClient({
       setNovoNome('');
       setNovoEmail('');
       setNovoWhats('');
+      setNovoCheckOut('');
+      setErrosCampos({});
       router.refresh();
+    } catch {
+      setErroModal('Erro de conexão com o servidor.');
     } finally {
       setSalvandoReserva(false);
     }
   };
-
-  const hojeISO = useMemo(() => getLocalTodayISO(), []);
 
   return (
     <div className="min-h-screen bg-[#f4f6f5] flex font-sans text-slate-900">
@@ -242,7 +347,7 @@ export default function AdminDashboardClient({
             target="_blank"
             className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium text-white/80 hover:bg-white/10 transition-all"
           >
-            <span>Ver Landing Page pública</span>
+            <span>Ver site público</span>
             <ExternalLink className="w-3.5 h-3.5" />
           </Link>
 
@@ -303,7 +408,9 @@ export default function AdminDashboardClient({
                 {iniciais}
               </div>
               <div className="hidden sm:block text-left">
-                <p className="text-xs font-bold text-slate-900 leading-tight">{usuario.nome}</p>
+                <p className="text-xs font-bold text-slate-900 leading-tight">
+                  {usuario.nome}
+                </p>
                 <p className="text-[11px] text-slate-500">
                   {usuario.cargo === 'ADMIN' ? 'Administrador' : 'Recepcionista'}
                 </p>
@@ -323,32 +430,34 @@ export default function AdminDashboardClient({
         </header>
 
         <main className="p-4 sm:p-8 max-w-7xl w-full mx-auto space-y-7">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <p
-                className="text-[11px] font-bold tracking-widest uppercase mb-1.5"
-                style={{ color: data.hotel.corPrincipal }}
-              >
-                {dataCabecalho}
-              </p>
-              <h1 className="text-2xl sm:text-3xl font-semibold text-slate-900 tracking-tight">
-                Olá, {primeiroNome}.
-              </h1>
-              <p className="text-sm text-slate-500 mt-1">
-                Aqui está o resumo estratégico e operacional do {data.hotel.nome}.
-              </p>
-            </div>
+          {activeTab !== 'quartos' && (
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p
+                  className="text-[11px] font-bold tracking-widest uppercase mb-1.5"
+                  style={{ color: data.hotel.corPrincipal }}
+                >
+                  {dataCabecalho}
+                </p>
+                <h1 className="text-2xl sm:text-3xl font-semibold text-slate-900 tracking-tight">
+                  Olá, {primeiroNome}.
+                </h1>
+                <p className="text-sm text-slate-500 mt-1">
+                  Aqui está o resumo estratégico e operacional do {data.hotel.nome}.
+                </p>
+              </div>
 
-            <button
-              type="button"
-              onClick={() => setModalReservaOpen(true)}
-              className="text-white font-bold py-3 px-5 rounded-xl text-sm inline-flex items-center gap-2 shadow-xs hover:opacity-90 transition-all cursor-pointer"
-              style={{ backgroundColor: data.hotel.corSecundaria }}
-            >
-              <Plus className="w-4 h-4" />
-              Nova reserva
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={abrirModalNovaReserva}
+                className="text-white font-bold py-3 px-5 rounded-xl text-sm inline-flex items-center gap-2 shadow-xs hover:opacity-90 transition-all cursor-pointer"
+                style={{ backgroundColor: data.hotel.corSecundaria }}
+              >
+                <Plus className="w-4 h-4" />
+                Nova reserva
+              </button>
+            </div>
+          )}
 
           {activeTab === 'dashboard' && (
             <OverviewSection data={data} onNavigateTab={handleNavigateTab} />
@@ -395,11 +504,13 @@ export default function AdminDashboardClient({
       </div>
 
       {modalReservaOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-xl">
             <div className="flex items-center justify-between mb-5">
               <div>
-                <h2 className="text-lg font-bold text-slate-900">Nova Reserva de Balcão</h2>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Nova Reserva de Balcão
+                </h2>
                 <p className="text-xs text-slate-500">
                   Contabilizada automaticamente na Receita Presencial
                 </p>
@@ -414,37 +525,101 @@ export default function AdminDashboardClient({
             </div>
 
             {erroModal && (
-              <div className="mb-4 p-3 rounded-xl bg-red-50 text-red-700 text-xs font-semibold">
-                {erroModal}
+              <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                <span>{erroModal}</span>
               </div>
             )}
 
-            <form onSubmit={handleCriarReservaBalcao} className="space-y-4">
-              <input
-                type="text"
-                required
-                value={novoNome}
-                onChange={(e) => setNovoNome(e.target.value)}
-                placeholder="Nome completo do hóspede"
-                className="w-full px-4 py-3 border border-slate-200 rounded-xl text-sm"
-              />
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="email"
-                  required
-                  value={novoEmail}
-                  onChange={(e) => setNovoEmail(e.target.value)}
-                  placeholder="E-mail do hóspede"
-                  className="w-full px-4 py-3 border border-slate-200 rounded-xl text-sm"
-                />
+            <form onSubmit={handleCriarReservaBalcao} noValidate className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nome completo do hóspede
+                </label>
                 <input
                   type="text"
                   required
-                  value={novoWhats}
-                  onChange={(e) => setNovoWhats(e.target.value)}
-                  placeholder="WhatsApp (DDD + número)"
-                  className="w-full px-4 py-3 border border-slate-200 rounded-xl text-sm"
+                  maxLength={100}
+                  value={novoNome}
+                  onChange={(e) => {
+                    setNovoNome(e.target.value);
+                    if (errosCampos.nome) {
+                      setErrosCampos((prev) => ({ ...prev, nome: undefined }));
+                    }
+                  }}
+                  placeholder="Ex.: Maria Oliveira"
+                  className={`w-full px-4 py-2.5 border rounded-xl text-sm outline-none ${
+                    errosCampos.nome
+                      ? 'border-red-400 bg-red-50/30'
+                      : 'border-slate-200 focus:border-slate-400'
+                  }`}
                 />
+                {errosCampos.nome && (
+                  <p className="text-[11px] font-medium text-red-600 mt-1">
+                    {errosCampos.nome}
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    E-mail
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    maxLength={120}
+                    value={novoEmail}
+                    onChange={(e) => {
+                      setNovoEmail(e.target.value);
+                      if (errosCampos.email) {
+                        setErrosCampos((prev) => ({ ...prev, email: undefined }));
+                      }
+                    }}
+                    placeholder="hospede@email.com"
+                    className={`w-full px-3.5 py-2.5 border rounded-xl text-sm outline-none ${
+                      errosCampos.email
+                        ? 'border-red-400 bg-red-50/30'
+                        : 'border-slate-200 focus:border-slate-400'
+                    }`}
+                  />
+                  {errosCampos.email && (
+                    <p className="text-[11px] font-medium text-red-600 mt-1">
+                      {errosCampos.email}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    WhatsApp
+                  </label>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    required
+                    maxLength={15}
+                    value={novoWhats}
+                    onChange={(e) => {
+                      setNovoWhats(formatarTelefoneInput(e.target.value));
+                      if (errosCampos.whatsapp) {
+                        setErrosCampos((prev) => ({ ...prev, whatsapp: undefined }));
+                      }
+                    }}
+                    placeholder="(92) 99999-9999"
+                    className={`w-full px-3.5 py-2.5 border rounded-xl text-sm outline-none ${
+                      errosCampos.whatsapp
+                        ? 'border-red-400 bg-red-50/30'
+                        : 'border-slate-200 focus:border-slate-400'
+                    }`}
+                  />
+                  {errosCampos.whatsapp && (
+                    <p className="text-[11px] font-medium text-red-600 mt-1">
+                      {errosCampos.whatsapp}
+                    </p>
+                  )}
+                </div>
               </div>
 
               <div>
@@ -453,15 +628,32 @@ export default function AdminDashboardClient({
                 </label>
                 <select
                   value={novoQuartoId}
-                  onChange={(e) => setNovoQuartoId(e.target.value)}
-                  className="w-full px-4 py-3 border border-slate-200 rounded-xl text-sm bg-white"
+                  onChange={(e) => {
+                    setNovoQuartoId(e.target.value);
+                    if (errosCampos.quartoId) {
+                      setErrosCampos((prev) => ({ ...prev, quartoId: undefined }));
+                    }
+                  }}
+                  className={`w-full px-4 py-2.5 border rounded-xl text-sm bg-white outline-none ${
+                    errosCampos.quartoId ? 'border-red-400' : 'border-slate-200'
+                  }`}
                 >
                   {data.quartos.map((q) => (
-                    <option key={q.id} value={q.id}>
-                      Quarto {q.numero} — {q.tipo} (R$ {q.valorDiaria}/noite)
+                    <option
+                      key={q.id}
+                      value={q.id}
+                      disabled={q.status === 'MANUTENCAO'}
+                    >
+                      Quarto {q.numero} — {q.tipo} ({formatBRL(q.valorDiaria)}/noite)
+                      {q.status === 'MANUTENCAO' ? ' [Manutenção]' : ''}
                     </option>
                   ))}
                 </select>
+                {errosCampos.quartoId && (
+                  <p className="text-[11px] font-medium text-red-600 mt-1">
+                    {errosCampos.quartoId}
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -474,10 +666,27 @@ export default function AdminDashboardClient({
                     required
                     min={hojeISO}
                     value={novoCheckIn}
-                    onChange={(e) => setNovoCheckIn(e.target.value)}
-                    className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
+                    onChange={(e) => {
+                      const novaEntrada = e.target.value;
+                      setNovoCheckIn(novaEntrada);
+                      if (novoCheckOut && novoCheckOut <= novaEntrada) {
+                        setNovoCheckOut('');
+                      }
+                      if (errosCampos.checkIn) {
+                        setErrosCampos((prev) => ({ ...prev, checkIn: undefined }));
+                      }
+                    }}
+                    className={`w-full px-3.5 py-2.5 border rounded-xl text-sm outline-none ${
+                      errosCampos.checkIn ? 'border-red-400' : 'border-slate-200'
+                    }`}
                   />
+                  {errosCampos.checkIn && (
+                    <p className="text-[11px] font-medium text-red-600 mt-1">
+                      {errosCampos.checkIn}
+                    </p>
+                  )}
                 </div>
+
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Check-out
@@ -487,11 +696,35 @@ export default function AdminDashboardClient({
                     required
                     min={novoCheckIn || hojeISO}
                     value={novoCheckOut}
-                    onChange={(e) => setNovoCheckOut(e.target.value)}
-                    className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
+                    onChange={(e) => {
+                      setNovoCheckOut(e.target.value);
+                      if (errosCampos.checkOut) {
+                        setErrosCampos((prev) => ({ ...prev, checkOut: undefined }));
+                      }
+                    }}
+                    className={`w-full px-3.5 py-2.5 border rounded-xl text-sm outline-none ${
+                      errosCampos.checkOut ? 'border-red-400' : 'border-slate-200'
+                    }`}
                   />
+                  {errosCampos.checkOut && (
+                    <p className="text-[11px] font-medium text-red-600 mt-1">
+                      {errosCampos.checkOut}
+                    </p>
+                  )}
                 </div>
               </div>
+
+              {resumoEstadiaModal && (
+                <div className="px-4 py-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200/70 flex items-center justify-between text-xs">
+                  <span className="font-medium text-emerald-900">
+                    Resumo ({resumoEstadiaModal.dias}{' '}
+                    {resumoEstadiaModal.dias === 1 ? 'diária' : 'diárias'})
+                  </span>
+                  <strong className="font-bold text-emerald-800 text-sm">
+                    {formatBRL(resumoEstadiaModal.total)}
+                  </strong>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -501,10 +734,14 @@ export default function AdminDashboardClient({
                   value={novoMetodo}
                   onChange={(e) =>
                     setNovoMetodo(
-                      e.target.value as 'PIX' | 'CARTAO_CREDITO' | 'CARTAO_DEBITO' | 'DINHEIRO'
+                      e.target.value as
+                        | 'PIX'
+                        | 'CARTAO_CREDITO'
+                        | 'CARTAO_DEBITO'
+                        | 'DINHEIRO'
                     )
                   }
-                  className="w-full px-4 py-3 border border-slate-200 rounded-xl text-sm bg-white"
+                  className="w-full px-4 py-2.5 border border-slate-200 rounded-xl text-sm bg-white"
                 >
                   <option value="PIX">Pix Presencial</option>
                   <option value="CARTAO_CREDITO">Cartão de Crédito</option>
@@ -516,7 +753,7 @@ export default function AdminDashboardClient({
               <button
                 type="submit"
                 disabled={salvandoReserva}
-                className="w-full text-white font-bold py-3.5 rounded-xl text-sm flex items-center justify-center gap-2 hover:opacity-90 cursor-pointer"
+                className="w-full text-white font-bold py-3.5 rounded-xl text-sm flex items-center justify-center gap-2 hover:opacity-90 cursor-pointer disabled:opacity-60"
                 style={{ backgroundColor: data.hotel.corSecundaria }}
               >
                 {salvandoReserva && <Loader2 className="w-4 h-4 animate-spin" />}
