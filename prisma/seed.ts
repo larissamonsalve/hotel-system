@@ -3,6 +3,11 @@ import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
 
+// Mude para false após concluir os testes reais para restaurar as diárias oficiais
+const MODO_TESTE_PRODUCAO = true;
+// 0.10 => diária R$ 0,10 (sinal Pix R$ 0,03) | 0.01 => diária R$ 0,01 (sinal Pix R$ 0,01) | 3.50 => sinal R$ 1,05 (aceita Cartão e Pix)
+const VALOR_DIARIA_TESTE = 0.1;
+
 async function main() {
   console.log('Iniciando o Seed do Banco de Dados...');
 
@@ -91,7 +96,6 @@ async function main() {
     },
   });
 
-  // Remove contas antigas geradas em seeds anteriores que não possuam vínculo operacional
   await prisma.funcionario.deleteMany({
     where: {
       hotelId: hotel.id,
@@ -110,7 +114,7 @@ async function main() {
     {
       tipo: 'Quarto Padrão',
       capacidade: 1,
-      valorDiaria: 189.0,
+      valorDiaria: MODO_TESTE_PRODUCAO ? VALOR_DIARIA_TESTE : 189.0,
       andar: 100,
       offset: 0,
       imagemUrl: '/quarto-padrao.jpg',
@@ -119,7 +123,7 @@ async function main() {
     {
       tipo: 'Quarto Duplo',
       capacidade: 2,
-      valorDiaria: 249.0,
+      valorDiaria: MODO_TESTE_PRODUCAO ? VALOR_DIARIA_TESTE : 249.0,
       andar: 100,
       offset: 5,
       imagemUrl: '/quarto-casal.jpg',
@@ -128,7 +132,7 @@ async function main() {
     {
       tipo: 'Quarto Casal',
       capacidade: 2,
-      valorDiaria: 289.0,
+      valorDiaria: MODO_TESTE_PRODUCAO ? VALOR_DIARIA_TESTE : 289.0,
       andar: 200,
       offset: 0,
       imagemUrl: '/quarto-casal.jpg',
@@ -137,7 +141,7 @@ async function main() {
     {
       tipo: 'Quarto Triplo',
       capacidade: 3,
-      valorDiaria: 359.0,
+      valorDiaria: MODO_TESTE_PRODUCAO ? VALOR_DIARIA_TESTE : 359.0,
       andar: 300,
       offset: 0,
       imagemUrl: '/quarto-triplo.jpg',
@@ -182,7 +186,6 @@ async function main() {
     }
   }
 
-  // Limpa quartos excedentes de seeds antigos garantindo exatamente os 20 quartos oficiais
   const quartosExcedentes = await prisma.quarto.findMany({
     where: {
       hotelId: hotel.id,
@@ -220,7 +223,9 @@ async function main() {
     console.log(`🧹 ${quartosExcedentes.length} quarto(s) excedente(s) removido(s).`);
   }
 
-  console.log(`✅ Total exato de ${numerosOficiais.length} quartos ativos no ${hotel.nome}!`);
+  console.log(
+    `✅ Total exato de ${numerosOficiais.length} quartos ativos no ${hotel.nome} (Modo teste centavos: ${MODO_TESTE_PRODUCAO ? 'ATIVO' : 'DESATIVADO'})!`
+  );
 }
 
 main()

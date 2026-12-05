@@ -123,7 +123,7 @@ export default function PagamentoClient({
   const [metodo, setMetodo] = useState<MetodoSelecionado>('PIX');
   const [cpf, setCpf] = useState('');
   const [pixData, setPixData] = useState<PixChargeState | null>(null);
-  const [pixSecondsLeft, setPixSecondsLeft] = useState(15 * 60);
+  const [pixSecondsLeft, setPixSecondsLeft] = useState(30 * 60);
   const [copiedPix, setCopiedPix] = useState(false);
   const [checkingPix, setCheckingPix] = useState(false);
 
@@ -147,9 +147,13 @@ export default function PagamentoClient({
     return dias > 0 ? dias : 0;
   }, [checkIn, checkOut]);
 
-  const valorTotal = qtdDiarias > 0 ? quarto.valorDiaria * qtdDiarias : 0;
-  const taxaReserva = Math.round(valorTotal * 0.3 * 100) / 100;
-  const saldoNoHotel = Math.round((valorTotal - taxaReserva) * 100) / 100;
+  const valorTotal =
+    qtdDiarias > 0 ? Math.round(quarto.valorDiaria * qtdDiarias * 100) / 100 : 0;
+  const taxaReserva =
+    valorTotal > 0
+      ? Math.min(valorTotal, Math.max(0.01, Math.round(valorTotal * 0.3 * 100) / 100))
+      : 0;
+  const saldoNoHotel = Math.max(0, Math.round((valorTotal - taxaReserva) * 100) / 100);
 
   const redirecionarConfirmacao = useCallback(
     (codigoLocalizador: string) => {
@@ -173,7 +177,7 @@ export default function PagamentoClient({
     return () => clearInterval(timer);
   }, [pixData]);
 
-  // Polling silencioso para detectar confirmação via Webhook automaticamente
+  // Polling silencioso para detectar confirmação automaticamente (inclusive em localhost)
   useEffect(() => {
     if (!pixData) return;
     const interval = setInterval(async () => {
@@ -234,7 +238,7 @@ export default function PagamentoClient({
         return;
       }
 
-      setPixSecondsLeft(15 * 60);
+      setPixSecondsLeft(30 * 60);
       setPixData({
         reservaId: data.reservaId,
         codigoLocalizador: data.codigoLocalizador,
@@ -303,7 +307,11 @@ export default function PagamentoClient({
     setErro(null);
     setAviso(null);
 
-    const publicKey = process.env.NEXT_PUBLIC_MERCADOPAGO_PUBLIC_KEY;
+    const publicKey = process.env.NEXT_PUBLIC_MERCADOPAGO_PUBLIC_KEY?.trim().replace(
+      /^["']|["']$/g,
+      ''
+    );
+
     if (!publicKey || !window.MercadoPago) {
       setErro('O módulo de pagamento ainda está carregando. Aguarde um segundo e tente novamente.');
       return;
@@ -359,7 +367,7 @@ export default function PagamentoClient({
       });
 
       if (!cardToken?.id) {
-        setErro('Não foi possível validar os dados do cartão. Confira validade e CVV.');
+        setErro('Não foi possível validar os dados do cartão. Confira validade, CVV e CPF.');
         return;
       }
 
@@ -399,7 +407,9 @@ export default function PagamentoClient({
         'Pagamento em análise pela operadora. Você receberá o comprovante por e-mail assim que for aprovado.'
       );
     } catch {
-      setErro('Erro ao validar os dados do cartão. Confira as informações e tente novamente.');
+      setErro(
+        'Erro ao validar os dados do cartão. Confira número, validade, CVV e se o CPF digitado é válido.'
+      );
     } finally {
       setLoading(false);
     }

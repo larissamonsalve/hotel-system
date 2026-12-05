@@ -15,6 +15,11 @@ export class PaymentDomainError extends Error {
   }
 }
 
+interface MercadoPagoCauseItem {
+  code?: number | string;
+  description?: string;
+}
+
 function generateLocalizerCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = 'HS';
@@ -31,6 +36,11 @@ function maskCpf(cpfDigits: string): string {
 
 function roundCurrency(value: number): number {
   return Math.round(value * 100) / 100;
+}
+
+function calcularTaxaReservaSegura(valorTotal: number): number {
+  if (valorTotal <= 0) return 0;
+  return Math.min(valorTotal, Math.max(0.01, roundCurrency(valorTotal * 0.3)));
 }
 
 function parseIsoDateNoonUTC(dateStr: string): Date {
@@ -51,6 +61,49 @@ function formatDateBR(date: Date): string {
     year: 'numeric',
     timeZone: 'UTC',
   }).format(date);
+}
+
+function formatMercadoPagoExpiration(minutesAhead = 30): string {
+  const targetMs = Date.now() + minutesAhead * 60 * 1000;
+  const brtDate = new Date(targetMs - 3 * 60 * 60 * 1000);
+  return `${brtDate.toISOString().slice(0, 23)}-03:00`;
+}
+
+function extractMercadoPagoErrorInfo(error: unknown): {
+  status: number;
+  message: string;
+  causes: MercadoPagoCauseItem[];
+} {
+  if (typeof error !== 'object' || error === null) {
+    return { status: 500, message: '', causes: [] };
+  }
+
+  const errObj = error as {
+    status?: unknown;
+    message?: unknown;
+    cause?: unknown;
+    causes?: unknown;
+  };
+
+  const status = typeof errObj.status === 'number' ? errObj.status : 500;
+  const message = typeof errObj.message === 'string' ? errObj.message : '';
+  const rawCauses = Array.isArray(errObj.causes)
+    ? errObj.causes
+    : Array.isArray(errObj.cause)
+      ? errObj.cause
+      : [];
+
+  const causes: MercadoPagoCauseItem[] = rawCauses
+    .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+    .map((item) => ({
+      code:
+        typeof item.code === 'number' || typeof item.code === 'string'
+          ? item.code
+          : undefined,
+      description: typeof item.description === 'string' ? item.description : undefined,
+    }));
+
+  return { status, message, causes };
 }
 
 export class PaymentService {
@@ -82,7 +135,7 @@ export class PaymentService {
       );
     }
 
-    // 3. Valida quarto pertencente ao tenant
+    // Valida quarto pertencente ao tenant
     const quarto = await prisma.quarto.findFirst({
       where: { id: dto.quartoId, hotelId: hotel.id },
     });
@@ -127,7 +180,7 @@ export class PaymentService {
 
     const valorDiaria = Number(quarto.valorDiaria);
     const valorTotal = roundCurrency(valorDiaria * qtdDiarias);
-    const valorTaxaReserva = roundCurrency(valorTotal * 0.3);
+    const valorTaxaReserva = calcularTaxaReservaSegura(valorTotal);
 
     let codigoLocalizador = generateLocalizerCode();
     const existente = await prisma.reserva.findUnique({
@@ -138,11 +191,13 @@ export class PaymentService {
       codigoLocalizador = `${generateLocalizerCode()}${crypto.randomInt(10, 99)}`;
     }
 
+    const cpfLimpo = dto.cpf.replace(/\D/g, '');
+
     const reserva = await prisma.reserva.create({
       data: {
         hotelId: hotel.id,
         codigoLocalizador,
-        cpfMascarado: maskCpf(dto.cpf),
+        cpfMascarado: maskCpf(cpfLimpo),
         origem: OrigemReserva.ONLINE,
         status: StatusReserva.PENDENTE,
         leadId: lead.id,
@@ -155,7 +210,7 @@ export class PaymentService {
     });
 
     const paymentClient = getMercadoPagoPaymentClient();
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/^["']|["']$/g, '');
     const notificationUrl =
       appUrl && appUrl.startsWith('https://') && !appUrl.includes('localhost')
         ? `${appUrl.replace(/\/$/, '')}/api/webhooks/mercadopago`
@@ -165,36 +220,54 @@ export class PaymentService {
     const firstName = nomePartes[0] || 'Hospede';
     const lastName = nomePartes.slice(1).join(' ') || 'Reserva';
 
+    // Em produção (APP_USR-), utiliza SEMPRE o e-mail real validado do hóspede
+    const rawAccessToken = (process.env.MERCADOPAGO_ACCESS_TOKEN || '')
+      .trim()
+      .replace(/^["']|["']$/g, '');
+    const isSandbox = rawAccessToken.startsWith('TEST-');
+    const configuredTestEmail = process.env.MERCADOPAGO_TEST_PAYER_EMAIL?.trim().replace(
+      /^["']|["']$/g,
+      ''
+    );
+
+    const payerEmail = isSandbox ? configuredTestEmail || lead.email : lead.email;
+
     const mpBaseBody = {
       transaction_amount: valorTaxaReserva,
       description: `Taxa de reserva 30% - ${quarto.tipo} (${hotel.nome}) #${codigoLocalizador}`,
       external_reference: reserva.id,
       ...(notificationUrl ? { notification_url: notificationUrl } : {}),
       payer: {
-        email: lead.email,
+        email: payerEmail,
         first_name: firstName,
         last_name: lastName,
         identification: {
           type: 'CPF',
-          number: dto.cpf,
+          number: cpfLimpo,
         },
       },
     };
 
     try {
+      const pixExpiration = formatMercadoPagoExpiration(30);
+
       const mpBody =
         dto.metodo === 'PIX'
           ? {
               ...mpBaseBody,
               payment_method_id: 'pix',
-              date_of_expiration: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+              date_of_expiration: pixExpiration,
             }
           : {
               ...mpBaseBody,
               token: dto.token,
-              payment_method_id: dto.paymentMethodId,
-              installments: dto.installments,
-              ...(dto.issuerId ? { issuer_id: Number(dto.issuerId) } : {}),
+              payment_method_id: dto.paymentMethodId?.trim().toLowerCase(),
+              installments: Number(dto.installments) || 1,
+              ...(dto.issuerId &&
+              Number.isInteger(Number(dto.issuerId)) &&
+              Number(dto.issuerId) > 0
+                ? { issuer_id: Number(dto.issuerId) }
+                : {}),
             };
 
       const mpResponse = await paymentClient.create({
@@ -245,7 +318,7 @@ export class PaymentService {
 
       if (resultado.status === 'REJEITADO' || resultado.status === 'CANCELADO') {
         throw new PaymentDomainError(
-          'Pagamento recusado pela operadora do cartão. Verifique os dados ou tente outro método.',
+          'Pagamento recusado pela operadora do cartão. Verifique os dados ou tente pagar via Pix.',
           402
         );
       }
@@ -270,14 +343,50 @@ export class PaymentService {
 
       console.error('[PaymentService.criarPagamentoSinal] Erro no gateway de pagamento:', error);
 
-      const mpStatus =
-        typeof error === 'object' && error !== null && 'status' in error
-          ? Number((error as { status?: number }).status)
-          : 500;
+      const mpErr = extractMercadoPagoErrorInfo(error);
+      const causeCodes = mpErr.causes.map((c) => String(c.code ?? ''));
+      const combinedText = `${mpErr.message} ${mpErr.causes
+        .map((c) => c.description ?? '')
+        .join(' ')}`.toLowerCase();
 
-      if (mpStatus === 400) {
+      if (
+        causeCodes.includes('2060') ||
+        causeCodes.includes('4390') ||
+        combinedText.includes('same user') ||
+        combinedText.includes('collector') ||
+        combinedText.includes('payer email forbidden')
+      ) {
         throw new PaymentDomainError(
-          'Dados de pagamento inválidos ou recusados. Verifique o cartão, CPF e e-mail informados.',
+          'O Mercado Pago não permite pagamento usando o mesmo CPF, e-mail ou conta do titular recebedor. Teste com os dados de outra pessoa.',
+          400
+        );
+      }
+
+      if (
+        causeCodes.includes('13253') ||
+        combinedText.includes('financial identity') ||
+        combinedText.includes('pix key')
+      ) {
+        throw new PaymentDomainError(
+          'A conta recebedora do Mercado Pago precisa ter uma chave Pix ativa cadastrada no aplicativo.',
+          400
+        );
+      }
+
+      if (
+        combinedText.includes('transaction_amount') ||
+        combinedText.includes('cannot pay an amount lower') ||
+        combinedText.includes('minimum')
+      ) {
+        throw new PaymentDomainError(
+          'Valor abaixo do mínimo permitido pela operadora para cartão de crédito (mínimo de ~R$ 1,00). Para centavos, utilize o Pix.',
+          400
+        );
+      }
+
+      if (mpErr.status === 400 || mpErr.status === 403) {
+        throw new PaymentDomainError(
+          'Dados de pagamento inválidos ou recusados. Verifique CPF, e-mail e dados informados.',
           400
         );
       }
@@ -295,7 +404,7 @@ export class PaymentService {
    */
   async sincronizarPagamentoComMercadoPago(mpPaymentId: string) {
     const paymentClient = getMercadoPagoPaymentClient();
-    
+
     let mpPayment;
     try {
       mpPayment = await paymentClient.get({ id: mpPaymentId });
@@ -338,7 +447,6 @@ export class PaymentService {
 
     // 1. Aprovado
     if (mpStatus === 'approved') {
-      // Idempotência: só transita se ainda NÃO estiver APROVADO
       const shouldSendEmail = await prisma.$transaction(async (tx) => {
         const updated = await tx.pagamento.updateMany({
           where: {
@@ -366,7 +474,6 @@ export class PaymentService {
         return true;
       });
 
-      // Dispara e-mail de confirmação com PDF apenas na primeira confirmação válida
       if (shouldSendEmail) {
         await this.enviarEmailConfirmacaoComVoucher(pagamento);
       }
@@ -476,10 +583,10 @@ export class PaymentService {
         dataConfirmacao: new Date(),
       });
 
-      const baseUrl = (process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000').replace(
-        /\/$/,
-        ''
-      );
+      const baseUrl = (process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000')
+        .trim()
+        .replace(/^["']|["']$/g, '')
+        .replace(/\/$/, '');
       const voucherUrl = `${baseUrl}/h/${reserva.hotel.slug}/confirmacao?codigo=${encodeURIComponent(codigoLocalizador)}&email=${encodeURIComponent(reserva.lead.email)}`;
 
       await sendReservationConfirmationEmail({
