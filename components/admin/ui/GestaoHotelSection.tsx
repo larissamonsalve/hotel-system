@@ -29,15 +29,6 @@ function sanitizeHex(color: string, fallback: string): string {
   return HEX_REGEX.test(trimmed) ? trimmed : fallback;
 }
 
-function isSafeLogoUrl(url: string): boolean {
-  const trimmed = url.trim();
-  if (!trimmed) return true;
-  return (
-    (trimmed.startsWith('/') && !trimmed.startsWith('//')) ||
-    trimmed.startsWith('https://')
-  );
-}
-
 export default function GestaoHotelSection({
   mode,
   slug,
@@ -50,7 +41,6 @@ export default function GestaoHotelSection({
   const [hotelNome, setHotelNome] = useState(data.hotel.nome);
   const [telefone, setTelefone] = useState(data.hotel.telefone || '');
   const [endereco, setEndereco] = useState(data.hotel.endereco || '');
-  const [logoUrl, setLogoUrl] = useState(data.hotel.logoUrl || '');
   const [corPrincipal, setCorPrincipal] = useState(
     sanitizeHex(data.hotel.corPrincipal, '#1B2A41')
   );
@@ -104,14 +94,6 @@ export default function GestaoHotelSection({
       return;
     }
 
-    if (!isSafeLogoUrl(logoUrl)) {
-      setFeedback({
-        tipo: 'erro',
-        texto: 'A URL da logo deve começar com / ou https://.',
-      });
-      return;
-    }
-
     setLoading(true);
 
     try {
@@ -122,7 +104,6 @@ export default function GestaoHotelSection({
           nome: hotelNome.trim(),
           telefone: telefone.trim() || null,
           endereco: endereco.trim() || null,
-          logoUrl: logoUrl.trim() || null,
           corPrincipal: corPrincipal.trim(),
           corSecundaria: corSecundaria.trim(),
           politicaCancelamento: politica.trim() || null,
@@ -234,7 +215,7 @@ export default function GestaoHotelSection({
                 Configurações do site público
               </h2>
               <p className="text-xs text-slate-500">
-                Personalize cores, logo, contato e política exibidos no site público, login e checkout
+                Personalize cores, contato e política exibidos no site público, login e checkout
               </p>
             </div>
           </div>
@@ -268,32 +249,17 @@ export default function GestaoHotelSection({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Endereço Completo
-              </label>
-              <input
-                type="text"
-                maxLength={200}
-                value={endereco}
-                onChange={(e) => setEndereco(e.target.value)}
-                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                URL da Logo
-              </label>
-              <input
-                type="text"
-                maxLength={500}
-                value={logoUrl}
-                onChange={(e) => setLogoUrl(e.target.value)}
-                placeholder="/logo-serpa.jpg"
-                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
-              />
-            </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Endereço Completo
+            </label>
+            <input
+              type="text"
+              maxLength={200}
+              value={endereco}
+              onChange={(e) => setEndereco(e.target.value)}
+              className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

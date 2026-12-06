@@ -35,6 +35,51 @@ export function validarWhatsappBrasil(valor: string): boolean {
   return true;
 }
 
+function validarIntervaloDatasISO(
+  checkIn: string,
+  checkOut: string,
+  ctx: z.RefinementCtx
+) {
+  const inicio = new Date(`${checkIn}T00:00:00.000Z`);
+  const fim = new Date(`${checkOut}T00:00:00.000Z`);
+
+  if (Number.isNaN(inicio.getTime())) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['checkIn'],
+      message: 'Data de entrada inválida.',
+    });
+    return;
+  }
+
+  if (Number.isNaN(fim.getTime())) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['checkOut'],
+      message: 'Data de saída inválida.',
+    });
+    return;
+  }
+
+  const qtdDiarias = Math.round(
+    (fim.getTime() - inicio.getTime()) / (1000 * 60 * 60 * 24)
+  );
+
+  if (qtdDiarias <= 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['checkOut'],
+      message: 'A data de saída deve ser posterior à data de entrada.',
+    });
+  } else if (qtdDiarias > 60) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['checkOut'],
+      message: 'A estadia não pode ultrapassar 60 diárias.',
+    });
+  }
+}
+
 export const adminLoginSchema = z
   .object({
     slug: z.string().trim().min(2, 'Identificador do hotel inválido.').max(80),
@@ -56,7 +101,6 @@ export const upsertQuartoSchema = z
     valorDiaria: z.coerce.number().positive('O valor da diária deve ser maior que zero.'),
     status: z.enum(['DISPONIVEL', 'RESERVADO', 'OCUPADO', 'MANUTENCAO']),
     descricao: z.string().trim().max(500).optional().nullable(),
-    imagemUrl: z.string().trim().max(500).optional().nullable(),
   })
   .strict();
 
@@ -81,7 +125,6 @@ export const updateHotelConfigSchema = z
     nome: z.string().trim().min(2, 'Nome do estabelecimento inválido.').max(120),
     telefone: z.string().trim().max(30).optional().nullable(),
     endereco: z.string().trim().max(200).optional().nullable(),
-    logoUrl: z.string().trim().max(500).optional().nullable(),
     corPrincipal: z.string().trim().regex(hexColorRegex, 'Cor principal inválida (use #RRGGBB).'),
     corSecundaria: z.string().trim().regex(hexColorRegex, 'Cor secundária inválida (use #RRGGBB).'),
     politicaCancelamento: z.string().trim().max(240).optional().nullable(),
@@ -126,52 +169,68 @@ export const createReservaBalcaoSchema = z
   })
   .strict()
   .superRefine((dados, ctx) => {
-    const inicio = new Date(`${dados.checkIn}T12:00:00.000Z`);
-    const fim = new Date(`${dados.checkOut}T12:00:00.000Z`);
-
-    if (Number.isNaN(inicio.getTime())) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['checkIn'],
-        message: 'Data de entrada inválida.',
-      });
-      return;
-    }
-
-    if (Number.isNaN(fim.getTime())) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['checkOut'],
-        message: 'Data de saída inválida.',
-      });
-      return;
-    }
-
-    const qtdDiarias = Math.round(
-      (fim.getTime() - inicio.getTime()) / (1000 * 60 * 60 * 24)
-    );
-
-    if (qtdDiarias <= 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['checkOut'],
-        message: 'A data de saída deve ser posterior à data de entrada.',
-      });
-    } else if (qtdDiarias > 60) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['checkOut'],
-        message: 'A estadia não pode ultrapassar 60 diárias.',
-      });
-    }
+    validarIntervaloDatasISO(dados.checkIn, dados.checkOut, ctx);
   });
 
 export const updateReservaStatusSchema = z
   .object({
     reservaId: z.string().uuid('Reserva inválida.'),
-    acao: z.enum(['CONFIRMAR_BALCAO', 'INICIAR_CHECKIN', 'FINALIZAR_ESTADIA', 'CANCELAR']),
+    acao: z.enum([
+      'CONFIRMAR_BALCAO',
+      'INICIAR_CHECKIN',
+      'FINALIZAR_ESTADIA',
+      'CANCELAR',
+      'ALTERAR_DATAS',
+    ]),
     metodoSaldo: z
       .enum(['PIX', 'CARTAO_CREDITO', 'CARTAO_DEBITO', 'DINHEIRO'])
       .optional(),
+    confirmarQuitacaoSaldo: z.boolean().optional(),
+    novoQuartoId: z.string().uuid('Selecione uma acomodação válida.').optional(),
+    checkIn: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Selecione uma data de entrada válida.')
+      .optional(),
+    checkOut: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Selecione uma data de saída válida.')
+      .optional(),
+    quitarDiferencaAgora: z.boolean().optional(),
+    manterTarifaOriginal: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((dados, ctx) => {
+    if (dados.acao === 'ALTERAR_DATAS') {
+      if (!dados.checkIn) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['checkIn'],
+          message: 'Informe a nova data de entrada.',
+        });
+        return;
+      }
+
+      if (!dados.checkOut) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['checkOut'],
+          message: 'Informe a nova data de saída.',
+        });
+        return;
+      }
+
+      validarIntervaloDatasISO(dados.checkIn, dados.checkOut, ctx);
+    }
+
+    if (
+      (dados.acao === 'FINALIZAR_ESTADIA' || dados.acao === 'INICIAR_CHECKIN') &&
+      dados.confirmarQuitacaoSaldo &&
+      !dados.metodoSaldo
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['metodoSaldo'],
+        message: 'Selecione a forma de pagamento recebida na recepção.',
+      });
+    }
+  });
