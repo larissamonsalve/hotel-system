@@ -8,18 +8,38 @@ interface RouteContext {
   params: Promise<{ slug: string }>;
 }
 
+function isSameOrigin(request: Request): boolean {
+  const origin = request.headers.get('origin');
+  if (!origin) return true;
+  const host =
+    request.headers.get('x-forwarded-host') || request.headers.get('host');
+  if (!host) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
 export async function PATCH(request: Request, context: RouteContext) {
   try {
-    const { slug } = await context.params;
-    const session = await getServerAdminSession(slug);
-    if (!session || session.cargo !== CargoFuncionario.ADMIN) {
+    if (process.env.NODE_ENV === 'production' && !isSameOrigin(request)) {
       return NextResponse.json(
-        { error: 'Apenas administradores podem alterar parâmetros do hotel.' },
+        { error: 'Origem da requisição não permitida.' },
         { status: 403 }
       );
     }
 
-    const body = await request.json();
+    const { slug } = await context.params;
+    const session = await getServerAdminSession(slug);
+    if (!session || session.cargo !== CargoFuncionario.ADMIN) {
+      return NextResponse.json(
+        { error: 'Apenas administradores podem alterar configurações do hotel.' },
+        { status: 403 }
+      );
+    }
+
+    const body = await request.json().catch(() => null);
     const parsed = updateHotelConfigSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -28,6 +48,11 @@ export async function PATCH(request: Request, context: RouteContext) {
       );
     }
 
+    const hotelAtual = await prisma.hotel.findUnique({
+      where: { id: session.hotelId },
+      select: { logoUrl: true },
+    });
+
     const dto = parsed.data;
     await prisma.hotel.update({
       where: { id: session.hotelId },
@@ -35,7 +60,7 @@ export async function PATCH(request: Request, context: RouteContext) {
         nome: dto.nome,
         telefone: dto.telefone || null,
         endereco: dto.endereco || null,
-        logoUrl: dto.logoUrl || null,
+        logoUrl: hotelAtual?.logoUrl ?? null,
         corPrincipal: dto.corPrincipal,
         corSecundaria: dto.corSecundaria,
         politicaCancelamento: dto.politicaCancelamento || null,

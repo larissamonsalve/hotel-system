@@ -3,17 +3,25 @@
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  CalendarClock,
+  CheckCheck,
   CheckCircle2,
   Clock,
-  MessageCircle,
   Loader2,
-  XCircle,
   LogIn,
-  CheckCheck,
+  MessageCircle,
+  ShieldAlert,
+  Wallet,
+  X,
+  XCircle,
 } from 'lucide-react';
 import { StatusReserva } from '@prisma/client';
 import { DashboardOverviewData } from '@/services/admin-dashboard.service';
 import { renderReservaStatusBadge } from './OverviewSection';
+import ModalAlterarDatasReserva from './ModalAlterarDatasReserva';
+import ModalQuitacaoCheckout, {
+  ModoQuitacaoReserva,
+} from './ModalQuitacaoCheckout';
 
 interface ReservasLeadsSectionProps {
   mode: 'reservas' | 'leads';
@@ -45,6 +53,7 @@ function formatDateTimeBR(iso: string): string {
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    timeZone: 'America/Manaus',
   }).format(new Date(iso));
 }
 
@@ -58,23 +67,94 @@ export default function ReservasLeadsSection({
   const [statusFilter, setStatusFilter] = useState<string>('TODOS');
   const [hospedeFilter, setHospedeFilter] = useState<string>('TODOS');
   const [loadingId, setLoadingId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    tipo: 'ok' | 'erro';
+    texto: string;
+  } | null>(null);
+  const [reservaEditandoDatas, setReservaEditandoDatas] = useState<
+    DashboardOverviewData['reservas'][number] | null
+  >(null);
+  const [modalQuitacao, setModalQuitacao] = useState<{
+    reserva: DashboardOverviewData['reservas'][number];
+    modo: ModoQuitacaoReserva;
+  } | null>(null);
 
   const q = searchQuery.trim().toLowerCase();
 
+  const handleCheckinReserva = (
+    reserva: DashboardOverviewData['reservas'][number]
+  ) => {
+    if (reserva.saldoPendente > 0) {
+      setModalQuitacao({ reserva, modo: 'CHECKIN' });
+      return;
+    }
+    void handleAcaoReserva(reserva, 'INICIAR_CHECKIN');
+  };
+
+  const handleCheckoutReserva = (
+    reserva: DashboardOverviewData['reservas'][number]
+  ) => {
+    if (reserva.saldoPendente > 0) {
+      setModalQuitacao({ reserva, modo: 'CHECKOUT' });
+      return;
+    }
+    void handleAcaoReserva(reserva, 'FINALIZAR_ESTADIA');
+  };
+
   const handleAcaoReserva = async (
-    reservaId: string,
+    reserva: DashboardOverviewData['reservas'][number],
     acao: 'CONFIRMAR_BALCAO' | 'INICIAR_CHECKIN' | 'FINALIZAR_ESTADIA' | 'CANCELAR'
   ) => {
-    setLoadingId(reservaId);
+    setLoadingId(reserva.id);
+    setFeedback(null);
+
     try {
-      const res = await fetch(`/api/admin/${slug}/reservas`, {
+      const res = await fetch(`/api/admin/${encodeURIComponent(slug)}/reservas`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reservaId, acao, metodoSaldo: 'PIX' }),
+        body: JSON.stringify({
+          reservaId: reserva.id,
+          acao,
+        }),
       });
-      if (res.ok) {
-        router.refresh();
+
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        code?: string;
+        saldoPendente?: number;
+      };
+
+      if (!res.ok) {
+        if (
+          json.code === 'SALDO_PENDENTE_CHECKIN' ||
+          json.code === 'SALDO_PENDENTE_CHECKOUT'
+        ) {
+          setModalQuitacao({
+            modo: json.code === 'SALDO_PENDENTE_CHECKIN' ? 'CHECKIN' : 'CHECKOUT',
+            reserva: {
+              ...reserva,
+              saldoPendente:
+                typeof json.saldoPendente === 'number'
+                  ? json.saldoPendente
+                  : reserva.saldoPendente,
+            },
+          });
+          return;
+        }
+
+        setFeedback({
+          tipo: 'erro',
+          texto: json.error || 'Não foi possível atualizar a reserva.',
+        });
+        return;
       }
+
+      router.refresh();
+    } catch {
+      setFeedback({
+        tipo: 'erro',
+        texto: 'Erro de conexão com o servidor.',
+      });
     } finally {
       setLoadingId(null);
     }
@@ -87,27 +167,64 @@ export default function ReservasLeadsSection({
         r.codigoLocalizador.toLowerCase().includes(q) ||
         r.hospedeNome.toLowerCase().includes(q) ||
         r.hospedeEmail.toLowerCase().includes(q) ||
-        r.quartoTipo.toLowerCase().includes(q);
+        r.quartoTipo.toLowerCase().includes(q) ||
+        r.quartoNumero.toLowerCase().includes(q);
 
       const matchStatus = statusFilter === 'TODOS' || r.status === statusFilter;
       return matchBusca && matchStatus;
     });
 
     return (
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
-        <div className="p-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900">
-              Gestão de Reservas e Pedidos ({reservasFiltradas.length})
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Controle completo de reservas online e presenciais, check-in, saldo 70% e status
-            </p>
+      <div className="space-y-4">
+        {feedback && (
+          <div
+            role="status"
+            className={`p-4 rounded-2xl border text-xs sm:text-sm font-semibold flex items-center justify-between gap-3 ${
+              feedback.tipo === 'ok'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-red-50 border-red-200 text-red-700'
+            }`}
+          >
+            <span className="inline-flex items-center gap-2">
+              {feedback.tipo === 'ok' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+              )}
+              {feedback.texto}
+            </span>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              className="p-1 rounded-lg hover:bg-black/5 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
+        )}
 
-          <div className="flex flex-wrap gap-2">
-            {(['TODOS', 'TAXA_RESERVA', 'PENDENTE', 'EM_ANDAMENTO', 'CANCELADA'] as const).map(
-              (st) => (
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
+          <div className="p-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900">
+                Gestão de Reservas e Pedidos ({reservasFiltradas.length})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Controle de reservas online e presenciais, troca de quarto, datas, check-in e check-out
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  'TODOS',
+                  'TAXA_RESERVA',
+                  'CONFIRMADA_BALCAO',
+                  'PENDENTE',
+                  'EM_ANDAMENTO',
+                  'CANCELADA',
+                ] as const
+              ).map((st) => (
                 <button
                   key={st}
                   type="button"
@@ -121,118 +238,234 @@ export default function ReservasLeadsSection({
                   {st === 'TODOS'
                     ? 'Todas'
                     : st === 'TAXA_RESERVA'
-                      ? 'Confirmadas (30%)'
-                      : st === 'PENDENTE'
-                        ? 'Pendentes'
-                        : st === 'EM_ANDAMENTO'
-                          ? 'Em Estadia'
-                          : 'Canceladas'}
+                      ? 'Online (30%)'
+                      : st === 'CONFIRMADA_BALCAO'
+                        ? 'Balcão'
+                        : st === 'PENDENTE'
+                          ? 'Pendentes'
+                          : st === 'EM_ANDAMENTO'
+                            ? 'Em Estadia'
+                            : 'Canceladas'}
                 </button>
-              )
-            )}
+              ))}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  <th className="py-3.5 px-5">Código / Origem</th>
+                  <th className="py-3.5 px-5">Hóspede</th>
+                  <th className="py-3.5 px-5">Acomodação</th>
+                  <th className="py-3.5 px-5">Check-in / Out</th>
+                  <th className="py-3.5 px-5">Status</th>
+                  <th className="py-3.5 px-5 text-right">Total / Pago</th>
+                  <th className="py-3.5 px-5 text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {reservasFiltradas.map((r) => {
+                  const busy = loadingId === r.id;
+                  const permiteEditarReserva =
+                    r.status !== StatusReserva.FINALIZADA &&
+                    r.status !== StatusReserva.CANCELADA;
+
+                  return (
+                    <tr key={r.id} className="hover:bg-slate-50/50">
+                      <td className="py-4 px-5">
+                        <p className="font-mono font-bold text-slate-900">
+                          #{r.codigoLocalizador}
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          {formatDateTimeBR(r.criadoEmISO)} ·{' '}
+                          {r.origem === 'ONLINE' ? 'Site público' : 'Balcão'}
+                        </p>
+                      </td>
+                      <td className="py-4 px-5">
+                        <p className="font-semibold text-slate-800">{r.hospedeNome}</p>
+                        <p className="text-xs text-slate-500">{r.hospedeEmail}</p>
+                      </td>
+                      <td className="py-4 px-5">
+                        <p className="font-medium text-slate-800">
+                          Quarto {r.quartoNumero} · {r.quartoTipo}
+                        </p>
+                      </td>
+                      <td className="py-4 px-5 text-xs text-slate-600">
+                        <div className="flex items-center gap-1.5">
+                          <span>
+                            {formatDateBR(r.checkInISO)} → {formatDateBR(r.checkOutISO)}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-4 px-5">{renderReservaStatusBadge(r.status)}</td>
+                      <td className="py-4 px-5 text-right">
+                        <p className="font-bold text-slate-900">
+                          {formatBRL(r.valorTotal)}
+                        </p>
+                        <p className="text-[11px] text-emerald-700 font-medium">
+                          Pago: {formatBRL(r.valorPago)}
+                        </p>
+                        {r.saldoPendente > 0 &&
+                          r.status !== StatusReserva.CANCELADA && (
+                            <p className="text-[11px] text-amber-700 font-semibold">
+                              Falta: {formatBRL(r.saldoPendente)}
+                            </p>
+                          )}
+                      </td>
+                      <td className="py-4 px-5 text-right">
+                        {busy ? (
+                          <Loader2 className="w-4 h-4 animate-spin inline text-slate-400" />
+                        ) : (
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {permiteEditarReserva && (
+                              <button
+                                type="button"
+                                onClick={() => setReservaEditandoDatas(r)}
+                                title="Alterar datas ou transferir de quarto"
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <CalendarClock className="w-3.5 h-3.5" />
+                                Editar
+                              </button>
+                            )}
+
+                            {(r.status === StatusReserva.TAXA_RESERVA ||
+                              r.status === StatusReserva.CONFIRMADA_BALCAO) && (
+                              <button
+                                type="button"
+                                onClick={() => handleCheckinReserva(r)}
+                                title={
+                                  r.saldoPendente > 0
+                                    ? 'Confirmar recebimento do saldo restante e iniciar check-in'
+                                    : 'Realizar Check-in'
+                                }
+                                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                                  r.saldoPendente > 0
+                                    ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80'
+                                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
+                                }`}
+                              >
+                                {r.saldoPendente > 0 ? (
+                                  <>
+                                    <Wallet className="w-3.5 h-3.5" />
+                                    Quitar & Check-in
+                                  </>
+                                ) : (
+                                  <>
+                                    <LogIn className="w-3.5 h-3.5" />
+                                    Check-in
+                                  </>
+                                )}
+                              </button>
+                            )}
+
+                            {r.status === StatusReserva.EM_ANDAMENTO && (
+                              <button
+                                type="button"
+                                onClick={() => handleCheckoutReserva(r)}
+                                title={
+                                  r.saldoPendente > 0
+                                    ? 'Receber saldo pendente antes do check-out'
+                                    : 'Finalizar estadia e liberar quarto'
+                                }
+                                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                                  r.saldoPendente > 0
+                                    ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80'
+                                    : 'bg-sky-50 hover:bg-sky-100 text-sky-800'
+                                }`}
+                              >
+                                {r.saldoPendente > 0 ? (
+                                  <>
+                                    <Wallet className="w-3.5 h-3.5" />
+                                    Quitar & Check-out
+                                  </>
+                                ) : (
+                                  <>
+                                    <CheckCheck className="w-3.5 h-3.5" />
+                                    Check-out
+                                  </>
+                                )}
+                              </button>
+                            )}
+
+                            {r.status !== StatusReserva.CANCELADA &&
+                              r.status !== StatusReserva.FINALIZADA && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleAcaoReserva(r, 'CANCELAR')}
+                                  title="Cancelar reserva"
+                                  className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 cursor-pointer"
+                                >
+                                  <XCircle className="w-4 h-4" />
+                                </button>
+                              )}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {reservasFiltradas.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="py-10 text-center text-slate-400">
+                      Nenhuma reserva encontrada para o filtro selecionado.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-sm">
-            <thead>
-              <tr className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                <th className="py-3.5 px-5">Código / Data</th>
-                <th className="py-3.5 px-5">Hóspede</th>
-                <th className="py-3.5 px-5">Acomodação</th>
-                <th className="py-3.5 px-5">Check-in / Out</th>
-                <th className="py-3.5 px-5">Status</th>
-                <th className="py-3.5 px-5 text-right">Total / Pago</th>
-                <th className="py-3.5 px-5 text-right">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {reservasFiltradas.map((r) => {
-                const busy = loadingId === r.id;
-                return (
-                  <tr key={r.id} className="hover:bg-slate-50/50">
-                    <td className="py-4 px-5">
-                      <p className="font-mono font-bold text-slate-900">#{r.codigoLocalizador}</p>
-                      <p className="text-[11px] text-slate-400">
-                        {formatDateTimeBR(r.criadoEmISO)} · {r.origem}
-                      </p>
-                    </td>
-                    <td className="py-4 px-5">
-                      <p className="font-semibold text-slate-800">{r.hospedeNome}</p>
-                      <p className="text-xs text-slate-500">{r.hospedeEmail}</p>
-                    </td>
-                    <td className="py-4 px-5">
-                      <p className="font-medium text-slate-800">
-                        Quarto {r.quartoNumero} · {r.quartoTipo}
-                      </p>
-                    </td>
-                    <td className="py-4 px-5 text-xs text-slate-600">
-                      {formatDateBR(r.checkInISO)} → {formatDateBR(r.checkOutISO)}
-                    </td>
-                    <td className="py-4 px-5">{renderReservaStatusBadge(r.status)}</td>
-                    <td className="py-4 px-5 text-right">
-                      <p className="font-bold text-slate-900">{formatBRL(r.valorTotal)}</p>
-                      <p className="text-[11px] text-emerald-700 font-medium">
-                        Pago: {formatBRL(r.valorPago)}
-                      </p>
-                    </td>
-                    <td className="py-4 px-5 text-right">
-                      {busy ? (
-                        <Loader2 className="w-4 h-4 animate-spin inline text-slate-400" />
-                      ) : (
-                        <div className="inline-flex items-center gap-1.5">
-                          {(r.status === StatusReserva.TAXA_RESERVA ||
-                            r.status === StatusReserva.CONFIRMADA_BALCAO) && (
-                            <button
-                              type="button"
-                              onClick={() => handleAcaoReserva(r.id, 'INICIAR_CHECKIN')}
-                              title="Realizar Check-in e quitar saldo restante"
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <LogIn className="w-3.5 h-3.5" /> Check-in
-                            </button>
-                          )}
-                          {r.status === StatusReserva.EM_ANDAMENTO && (
-                            <button
-                              type="button"
-                              onClick={() => handleAcaoReserva(r.id, 'FINALIZAR_ESTADIA')}
-                              className="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <CheckCheck className="w-3.5 h-3.5" /> Check-out
-                            </button>
-                          )}
-                          {r.status !== StatusReserva.CANCELADA &&
-                            r.status !== StatusReserva.FINALIZADA && (
-                              <button
-                                type="button"
-                                onClick={() => handleAcaoReserva(r.id, 'CANCELAR')}
-                                title="Cancelar reserva"
-                                className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 cursor-pointer"
-                              >
-                                <XCircle className="w-4 h-4" />
-                              </button>
-                            )}
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-              {reservasFiltradas.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-400">
-                    Nenhuma reserva encontrada para o filtro selecionado.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        {reservaEditandoDatas && (
+          <ModalAlterarDatasReserva
+            key={reservaEditandoDatas.id}
+            slug={slug}
+            corSecundaria={data.hotel.corSecundaria}
+            reserva={reservaEditandoDatas}
+            quartos={data.quartos}
+            todasReservas={data.reservas}
+            onClose={() => setReservaEditandoDatas(null)}
+            onSuccess={() => {
+              const codigo = reservaEditandoDatas.codigoLocalizador;
+              setReservaEditandoDatas(null);
+              setFeedback({
+                tipo: 'ok',
+                texto: `Reserva #${codigo} atualizada com sucesso.`,
+              });
+              router.refresh();
+            }}
+          />
+        )}
+
+        {modalQuitacao && (
+          <ModalQuitacaoCheckout
+            key={`${modalQuitacao.modo}-${modalQuitacao.reserva.id}`}
+            slug={slug}
+            modo={modalQuitacao.modo}
+            corPrincipal={data.hotel.corPrincipal}
+            corSecundaria={data.hotel.corSecundaria}
+            reserva={modalQuitacao.reserva}
+            onClose={() => setModalQuitacao(null)}
+            onSuccess={() => {
+              const { codigoLocalizador, quartoNumero } = modalQuitacao.reserva;
+              const eraCheckin = modalQuitacao.modo === 'CHECKIN';
+              setModalQuitacao(null);
+              setFeedback({
+                tipo: 'ok',
+                texto: eraCheckin
+                  ? `Pagamento recebido e check-in da reserva #${codigoLocalizador} (Quarto ${quartoNumero}) iniciado.`
+                  : `Saldo recebido e check-out da reserva #${codigoLocalizador} finalizado.`,
+              });
+              router.refresh();
+            }}
+          />
+        )}
       </div>
     );
   }
 
-  // MODO HÓSPEDES CADASTRADOS + RECUPERAÇÃO DE ABANDONO
   const hospedesFiltrados = data.leads.filter((h) => {
     const matchBusca =
       !q ||
@@ -256,7 +489,7 @@ export default function ReservasLeadsSection({
             Hóspedes Cadastrados ({hospedesFiltrados.length})
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Consulta de hóspedes cadastrados, status de verificação OTP e recuperação via WhatsApp
+            Consulta de hóspedes cadastrados, status de verificação OTP e atendimento via WhatsApp
           </p>
         </div>
 
@@ -275,8 +508,8 @@ export default function ReservasLeadsSection({
               {filtro === 'TODOS'
                 ? 'Todos os Hóspedes'
                 : filtro === 'CONVERTIDOS'
-                  ? 'Convertidos em Reserva'
-                  : 'Abandonos (Recuperar)'}
+                  ? 'Com Reserva Confirmada'
+                  : 'Não Concluídos'}
             </button>
           ))}
         </div>
@@ -289,7 +522,7 @@ export default function ReservasLeadsSection({
               <th className="py-3.5 px-6">Nome do Hóspede</th>
               <th className="py-3.5 px-6">E-mail / WhatsApp</th>
               <th className="py-3.5 px-6">Verificação OTP</th>
-              <th className="py-3.5 px-6">Situação no Funil</th>
+              <th className="py-3.5 px-6">Situação</th>
               <th className="py-3.5 px-6">Data de Cadastro</th>
               <th className="py-3.5 px-6 text-right">Contato</th>
             </tr>
@@ -303,7 +536,9 @@ export default function ReservasLeadsSection({
 
               return (
                 <tr key={hospede.id} className="hover:bg-slate-50/50">
-                  <td className="py-4 px-6 font-semibold text-slate-900">{hospede.nome}</td>
+                  <td className="py-4 px-6 font-semibold text-slate-900">
+                    {hospede.nome}
+                  </td>
                   <td className="py-4 px-6">
                     <p className="text-slate-700">{hospede.email}</p>
                     <p className="text-xs text-slate-400">{hospede.whatsapp}</p>
@@ -326,7 +561,7 @@ export default function ReservasLeadsSection({
                       </span>
                     ) : hospede.etapaFunil === 'ABANDONO_PAGAMENTO' ? (
                       <span className="text-xs font-semibold text-amber-700">
-                        Abandonou no Pagamento
+                        Parou no Pagamento
                       </span>
                     ) : hospede.etapaFunil === 'EMAIL_VERIFICADO' ? (
                       <span className="text-xs font-semibold text-sky-700">
