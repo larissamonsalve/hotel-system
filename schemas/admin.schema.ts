@@ -2,6 +2,12 @@ import { z } from 'zod';
 
 const hexColorRegex = /^#([0-9A-Fa-f]{6})$/;
 
+const nomeCompletoRegex =
+  /^[A-Za-zÀ-ÖØ-öø-ÿ'’-]{2,}(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ'’-]{2,})+$/;
+
+const emailEstritoRegex =
+  /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+
 const usuarioSchema = z
   .string()
   .trim()
@@ -12,6 +18,22 @@ const usuarioSchema = z
     /^[a-z0-9._-]+$/,
     'Use apenas letras sem acento, números, ponto, traço ou sublinhado.'
   );
+
+export function validarWhatsappBrasil(valor: string): boolean {
+  const digitos = valor.replace(/\D/g, '');
+  if (digitos.length !== 10 && digitos.length !== 11) return false;
+  if (/^(\d)\1+$/.test(digitos)) return false;
+
+  const ddd = Number(digitos.slice(0, 2));
+  if (ddd < 11 || ddd > 99) return false;
+
+  if (digitos.length === 11 && digitos[2] !== '9') return false;
+  if (digitos.length === 10 && !['2', '3', '4', '5'].includes(digitos[2])) {
+    return false;
+  }
+
+  return true;
+}
 
 export const adminLoginSchema = z
   .object({
@@ -68,16 +90,81 @@ export const updateHotelConfigSchema = z
 
 export const createReservaBalcaoSchema = z
   .object({
-    nome: z.string().trim().min(3, 'Informe o nome do hóspede.'),
-    email: z.string().trim().toLowerCase().email('Informe um e-mail válido.'),
-    whatsapp: z.string().trim().min(10, 'Informe um WhatsApp válido.'),
+    nome: z
+      .string()
+      .trim()
+      .transform((v) => v.replace(/\s+/g, ' '))
+      .pipe(
+        z
+          .string()
+          .min(5, 'Informe o nome e sobrenome do hóspede.')
+          .max(100, 'O nome deve ter no máximo 100 caracteres.')
+          .regex(
+            nomeCompletoRegex,
+            'Informe nome e sobrenome válidos (apenas letras).'
+          )
+      ),
+    email: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(120, 'E-mail muito longo.')
+      .regex(emailEstritoRegex, 'Informe um e-mail válido (ex.: nome@dominio.com).'),
+    whatsapp: z
+      .string()
+      .trim()
+      .refine(
+        validarWhatsappBrasil,
+        'Informe um WhatsApp válido com DDD (ex.: (92) 99999-9999).'
+      )
+      .transform((v) => v.replace(/\D/g, '')),
     quartoId: z.string().uuid('Selecione uma acomodação válida.'),
-    checkIn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data de check-in inválida.'),
-    checkOut: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data de check-out inválida.'),
+    checkIn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Selecione uma data de entrada válida.'),
+    checkOut: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Selecione uma data de saída válida.'),
     metodoPagamento: z.enum(['PIX', 'CARTAO_CREDITO', 'CARTAO_DEBITO', 'DINHEIRO']),
     pagoIntegralNoAto: z.boolean().default(true),
   })
-  .strict();
+  .strict()
+  .superRefine((dados, ctx) => {
+    const inicio = new Date(`${dados.checkIn}T12:00:00.000Z`);
+    const fim = new Date(`${dados.checkOut}T12:00:00.000Z`);
+
+    if (Number.isNaN(inicio.getTime())) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['checkIn'],
+        message: 'Data de entrada inválida.',
+      });
+      return;
+    }
+
+    if (Number.isNaN(fim.getTime())) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['checkOut'],
+        message: 'Data de saída inválida.',
+      });
+      return;
+    }
+
+    const qtdDiarias = Math.round(
+      (fim.getTime() - inicio.getTime()) / (1000 * 60 * 60 * 24)
+    );
+
+    if (qtdDiarias <= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['checkOut'],
+        message: 'A data de saída deve ser posterior à data de entrada.',
+      });
+    } else if (qtdDiarias > 60) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['checkOut'],
+        message: 'A estadia não pode ultrapassar 60 diárias.',
+      });
+    }
+  });
 
 export const updateReservaStatusSchema = z
   .object({

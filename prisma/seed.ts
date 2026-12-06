@@ -3,9 +3,7 @@ import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
 
-// Mude para false após concluir os testes reais para restaurar as diárias oficiais
 const MODO_TESTE_PRODUCAO = true;
-// 0.10 => diária R$ 0,10 (sinal Pix R$ 0,03) | 0.01 => diária R$ 0,01 (sinal Pix R$ 0,01) | 3.50 => sinal R$ 1,05 (aceita Cartão e Pix)
 const VALOR_DIARIA_TESTE = 0.1;
 
 async function main() {
@@ -110,52 +108,54 @@ async function main() {
   console.log(`   - Admin (${admin.nome}): usuário "${admin.usuario}" | senha "${senhaTextoAdmin}"`);
   console.log(`   - Recepção: usuário "${recepcao.usuario}" | senha "${senhaTextoRecepcao}"`);
 
-  const tiposDeQuartos = [
+  const catalogoQuartos = [
     {
+      numeros: ['101', '102'],
       tipo: 'Quarto Padrão',
       capacidade: 1,
       valorDiaria: MODO_TESTE_PRODUCAO ? VALOR_DIARIA_TESTE : 189.0,
-      andar: 100,
-      offset: 0,
       imagemUrl: '/quarto-padrao.jpg',
       descricao: 'Possui 1 cama de solteiro. Acomoda 1 pessoa.',
-    }, // 101 a 105
+    },
     {
+      numeros: ['201', '202', '203'],
+      tipo: 'Quarto Padrão',
+      capacidade: 1,
+      valorDiaria: MODO_TESTE_PRODUCAO ? VALOR_DIARIA_TESTE : 189.0,
+      imagemUrl: '/quarto-padrao.jpg',
+      descricao: 'Possui 1 cama de solteiro. Acomoda 1 pessoa.',
+    },
+    {
+      numeros: ['204', '205', '206', '207', '208'],
       tipo: 'Quarto Duplo',
       capacidade: 2,
       valorDiaria: MODO_TESTE_PRODUCAO ? VALOR_DIARIA_TESTE : 249.0,
-      andar: 100,
-      offset: 5,
       imagemUrl: '/quarto-casal.jpg',
       descricao: 'Possui 2 camas de solteiro separadas no mesmo ambiente. Acomoda 2 hóspedes.',
-    }, // 106 a 110
+    },
     {
+      numeros: ['301', '302', '303', '304', '305'],
       tipo: 'Quarto Casal',
       capacidade: 2,
       valorDiaria: MODO_TESTE_PRODUCAO ? VALOR_DIARIA_TESTE : 289.0,
-      andar: 200,
-      offset: 0,
       imagemUrl: '/quarto-casal.jpg',
       descricao: 'Possui 1 cama de casal (king-size), acomoda 2 hóspedes.',
-    }, // 201 a 205
+    },
     {
+      numeros: ['306', '307', '308', '309', '310'],
       tipo: 'Quarto Triplo',
       capacidade: 3,
       valorDiaria: MODO_TESTE_PRODUCAO ? VALOR_DIARIA_TESTE : 359.0,
-      andar: 300,
-      offset: 0,
       imagemUrl: '/quarto-triplo.jpg',
       descricao:
         'Acomoda até 3 hóspedes, configurado com uma cama de casal e uma cama de solteiro.',
-    }, // 301 a 305
+    },
   ];
 
   const numerosOficiais: string[] = [];
 
-  for (const config of tiposDeQuartos) {
-    for (let i = 1; i <= 5; i++) {
-      const numSequencial = config.offset + i;
-      const numero = `${config.andar + numSequencial}`;
+  for (const grupo of catalogoQuartos) {
+    for (const numero of grupo.numeros) {
       numerosOficiais.push(numero);
 
       await prisma.quarto.upsert({
@@ -166,20 +166,20 @@ async function main() {
           },
         },
         update: {
-          tipo: config.tipo,
-          capacidade: config.capacidade,
-          valorDiaria: config.valorDiaria,
-          imagemUrl: config.imagemUrl,
-          descricao: config.descricao,
+          tipo: grupo.tipo,
+          capacidade: grupo.capacidade,
+          valorDiaria: grupo.valorDiaria,
+          imagemUrl: grupo.imagemUrl,
+          descricao: grupo.descricao,
         },
         create: {
           hotelId: hotel.id,
           numero,
-          tipo: config.tipo,
-          capacidade: config.capacidade,
-          valorDiaria: config.valorDiaria,
-          imagemUrl: config.imagemUrl,
-          descricao: config.descricao,
+          tipo: grupo.tipo,
+          capacidade: grupo.capacidade,
+          valorDiaria: grupo.valorDiaria,
+          imagemUrl: grupo.imagemUrl,
+          descricao: grupo.descricao,
           status: StatusQuarto.DISPONIVEL,
         },
       });
@@ -220,11 +220,11 @@ async function main() {
       where: { id: { in: idsExcedentes } },
     });
 
-    console.log(`🧹 ${quartosExcedentes.length} quarto(s) excedente(s) removido(s).`);
+    console.log(`${quartosExcedentes.length} quarto(s) antigo(s) ajustado(s).`);
   }
 
   console.log(
-    `✅ Total exato de ${numerosOficiais.length} quartos ativos no ${hotel.nome} (Modo teste centavos: ${MODO_TESTE_PRODUCAO ? 'ATIVO' : 'DESATIVADO'})!`
+    `Total exato de ${numerosOficiais.length} quartos ativos no ${hotel.nome} (1º andar: 2 | 2º andar: 8 | Último andar: 10)!`
   );
 }
 

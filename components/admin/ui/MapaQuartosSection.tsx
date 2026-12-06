@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { DashboardOverviewData } from '@/services/admin-dashboard.service';
+import { createReservaBalcaoSchema } from '@/schemas/admin.schema';
 
 interface MapaQuartosSectionProps {
   slug: string;
@@ -33,8 +34,12 @@ interface MapaQuartosSectionProps {
 type FiltroStatus = 'TODOS' | StatusQuarto;
 type ModalAtivo = 'WALKIN' | 'VOUCHER' | 'CHECKOUT' | 'QUARTO_FORM' | null;
 type MetodoRecebimento = 'PIX' | 'CARTAO_CREDITO' | 'CARTAO_DEBITO' | 'DINHEIRO';
+type ErrosWalkInCampos = Partial<
+  Record<'nome' | 'email' | 'whatsapp' | 'quartoId' | 'checkIn' | 'checkOut', string>
+>;
 
 const HEX_COLOR_REGEX = /^#([0-9A-Fa-f]{6})$/;
+const ORDEM_ANDARES = ['1º andar', '2º andar', 'Último andar'];
 
 function sanitizeHexColor(color: string, fallback: string): string {
   const trimmed = color?.trim() || '';
@@ -55,6 +60,17 @@ function formatBRL(val: number): string {
     style: 'currency',
     currency: 'BRL',
   }).format(val);
+}
+
+function formatarTelefoneInput(valor: string): string {
+  const digitos = valor.replace(/\D/g, '').slice(0, 11);
+  if (digitos.length === 0) return '';
+  if (digitos.length <= 2) return `(${digitos}`;
+  if (digitos.length <= 6) return `(${digitos.slice(0, 2)}) ${digitos.slice(2)}`;
+  if (digitos.length <= 10) {
+    return `(${digitos.slice(0, 2)}) ${digitos.slice(2, 6)}-${digitos.slice(6)}`;
+  }
+  return `(${digitos.slice(0, 2)}) ${digitos.slice(2, 7)}-${digitos.slice(7)}`;
 }
 
 function getLocalTodayISO(): string {
@@ -93,13 +109,29 @@ function extrairIniciais(nome: string): string {
     .toUpperCase();
 }
 
-function extrairAndarLabel(numero: string): string {
+function classificarAndarQuarto(
+  numero: string,
+  indexOrdenado: number,
+  usarDistribuicaoPorPosicao: boolean
+): string {
+  if (usarDistribuicaoPorPosicao) {
+    if (indexOrdenado < 2) return '1º andar';
+    if (indexOrdenado < 10) return '2º andar';
+    return 'Último andar';
+  }
+
   const digitos = numero.replace(/\D/g, '');
   if (digitos.length >= 3) {
-    const andar = digitos.slice(0, digitos.length - 2);
-    return `${andar}º andar`;
+    const centena = Number(digitos.slice(0, digitos.length - 2));
+    if (centena === 1) return '1º andar';
+    if (centena === 2) return '2º andar';
+    if (centena >= 3) return 'Último andar';
   }
-  return 'Térreo';
+
+  const valorNum = Number(digitos);
+  if (valorNum >= 1 && valorNum <= 2) return '1º andar';
+  if (valorNum >= 3 && valorNum <= 10) return '2º andar';
+  return 'Último andar';
 }
 
 function resumirNomeTipo(tipo: string): string {
@@ -126,10 +158,10 @@ const STATUS_STYLE: Record<
   },
   OCUPADO: {
     label: 'OCUPADO',
-    topBar: '#2563eb',
-    badgeBg: 'bg-blue-50',
-    badgeText: 'text-blue-700',
-    avatarBg: '#476b9e',
+    topBar: '#dc2626',
+    badgeBg: 'bg-red-50',
+    badgeText: 'text-red-700',
+    avatarBg: '#dc2626',
   },
   RESERVADO: {
     label: 'RESERVADO',
@@ -176,6 +208,7 @@ export default function MapaQuartosSection({
   const [statusQuarto, setStatusQuarto] = useState<StatusQuarto>('DISPONIVEL');
   const [descricao, setDescricao] = useState('');
   const [imagemUrl, setImagemUrl] = useState('');
+  const [erroQuartoForm, setErroQuartoForm] = useState<string | null>(null);
 
   const [walkInQuartoId, setWalkInQuartoId] = useState(data.quartos[0]?.id || '');
   const [walkInNome, setWalkInNome] = useState('');
@@ -184,22 +217,25 @@ export default function MapaQuartosSection({
   const [walkInCheckIn, setWalkInCheckIn] = useState(hojeISO);
   const [walkInCheckOut, setWalkInCheckOut] = useState('');
   const [walkInMetodo, setWalkInMetodo] = useState<MetodoRecebimento>('PIX');
+  const [errosWalkIn, setErrosWalkIn] = useState<ErrosWalkInCampos>({});
+  const [erroWalkInGeral, setErroWalkInGeral] = useState<string | null>(null);
 
   const [buscaVoucher, setBuscaVoucher] = useState('');
-  const [metodoSaldoCheckin, setMetodoSaldoCheckin] = useState<MetodoRecebimento>('PIX');
-
-  const dataHojeExtenso = useMemo(
-    () =>
-      new Intl.DateTimeFormat('pt-BR', {
-        day: 'numeric',
-        month: 'long',
-        timeZone: 'America/Manaus',
-      }).format(new Date()),
-    []
-  );
+  const [metodosPorReserva, setMetodosPorReserva] = useState<
+    Record<string, MetodoRecebimento>
+  >({});
 
   const quartosEnriquecidos = useMemo(() => {
-    return data.quartos.map((q) => {
+    const ordenados = [...data.quartos].sort((a, b) =>
+      a.numero.localeCompare(b.numero, 'pt-BR', { numeric: true })
+    );
+
+    const possuiNumeracaoAntigaSeed =
+      ordenados.length === 20 &&
+      ordenados.some((q) => q.numero === '106') &&
+      !ordenados.some((q) => q.numero === '206');
+
+    return ordenados.map((q, idx) => {
       const reservaEmAndamento = data.reservas.find(
         (r) => r.quartoId === q.id && r.status === StatusReserva.EM_ANDAMENTO
       );
@@ -228,7 +264,7 @@ export default function MapaQuartosSection({
 
       return {
         ...q,
-        andar: extrairAndarLabel(q.numero),
+        andar: classificarAndarQuarto(q.numero, idx, possuiNumeracaoAntigaSeed),
         statusEfetivo,
         reservaAtiva: reservaEmAndamento || null,
         reservaReservada: reservaChegadaHoje || null,
@@ -236,9 +272,18 @@ export default function MapaQuartosSection({
     });
   }, [data.quartos, data.reservas, hojeISO]);
 
-  const andaresDisponiveis = useMemo(() => {
-    const unicos = Array.from(new Set(quartosEnriquecidos.map((q) => q.andar)));
-    return unicos.sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
+  const opcoesAndares = useMemo(() => {
+    const contagemPorAndar = new Map<string, number>();
+    for (const q of quartosEnriquecidos) {
+      contagemPorAndar.set(q.andar, (contagemPorAndar.get(q.andar) || 0) + 1);
+    }
+
+    return ORDEM_ANDARES.filter((nome) => contagemPorAndar.has(nome)).map(
+      (nome) => ({
+        nome,
+        qtd: contagemPorAndar.get(nome) || 0,
+      })
+    );
   }, [quartosEnriquecidos]);
 
   const contadores = useMemo(() => {
@@ -259,10 +304,25 @@ export default function MapaQuartosSection({
   const quartosFiltrados = useMemo(() => {
     return quartosEnriquecidos.filter((q) => {
       const matchAndar = filtroAndar === 'TODOS' || q.andar === filtroAndar;
-      const matchStatus = filtroStatus === 'TODOS' || q.statusEfetivo === filtroStatus;
+      const matchStatus =
+        filtroStatus === 'TODOS' || q.statusEfetivo === filtroStatus;
       return matchAndar && matchStatus;
     });
   }, [filtroAndar, filtroStatus, quartosEnriquecidos]);
+
+  const resumoWalkIn = useMemo(() => {
+    if (!walkInCheckIn || !walkInCheckOut) return null;
+    const inicio = new Date(`${walkInCheckIn}T12:00:00.000Z`);
+    const fim = new Date(`${walkInCheckOut}T12:00:00.000Z`);
+    const dias = Math.round(
+      (fim.getTime() - inicio.getTime()) / (1000 * 60 * 60 * 24)
+    );
+    if (dias <= 0 || dias > 60) return null;
+    const quarto = quartosEnriquecidos.find((q) => q.id === walkInQuartoId);
+    if (!quarto) return null;
+    const total = Math.round(quarto.valorDiaria * dias * 100) / 100;
+    return { dias, total };
+  }, [quartosEnriquecidos, walkInCheckIn, walkInCheckOut, walkInQuartoId]);
 
   const reservasAguardandoCheckin = useMemo(() => {
     const termo = buscaVoucher.trim().toLowerCase();
@@ -304,6 +364,8 @@ export default function MapaQuartosSection({
       '';
     setWalkInQuartoId(quartoPreSelecionadoId || disponivelPadrao);
     setWalkInCheckIn(hojeISO);
+    setErrosWalkIn({});
+    setErroWalkInGeral(null);
     setFeedback(null);
     setModalAtivo('WALKIN');
   };
@@ -317,6 +379,7 @@ export default function MapaQuartosSection({
     setStatusQuarto('DISPONIVEL');
     setDescricao('');
     setImagemUrl('');
+    setErroQuartoForm(null);
     setFeedback(null);
     setModalAtivo('QUARTO_FORM');
   };
@@ -332,6 +395,7 @@ export default function MapaQuartosSection({
     setStatusQuarto(q.status);
     setDescricao(q.descricao || '');
     setImagemUrl(q.imagemUrl || '');
+    setErroQuartoForm(null);
     setFeedback(null);
     setModalAtivo('QUARTO_FORM');
   };
@@ -376,7 +440,7 @@ export default function MapaQuartosSection({
     }
   };
 
-  const handleLiberarManutencao = async (
+  const handleLiberarQuartoFisico = async (
     q: DashboardOverviewData['quartos'][number]
   ) => {
     setBusyId(q.id);
@@ -421,16 +485,33 @@ export default function MapaQuartosSection({
 
   const handleSalvarQuarto = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErroQuartoForm(null);
+
+    if (isAdmin) {
+      if (!numero.trim() || !tipo.trim()) {
+        setErroQuartoForm('Preencha o número e a categoria da acomodação.');
+        return;
+      }
+      const diariaNum = Number(valorDiaria);
+      const capNum = Number(capacidade);
+      if (!Number.isFinite(diariaNum) || diariaNum <= 0) {
+        setErroQuartoForm('Informe um valor de diária maior que zero.');
+        return;
+      }
+      if (!Number.isInteger(capNum) || capNum < 1 || capNum > 20) {
+        setErroQuartoForm('A capacidade deve ser entre 1 e 20 hóspedes.');
+        return;
+      }
+    }
+
     if (!isSafeImagePath(imagemUrl)) {
-      setFeedback({
-        tipo: 'erro',
-        texto: 'Informe um caminho local (/foto.jpg) ou URL segura (https://).',
-      });
+      setErroQuartoForm(
+        'Informe um caminho local (/foto.jpg) ou URL segura (https://).'
+      );
       return;
     }
 
     setBusyId('saving-room');
-    setFeedback(null);
 
     try {
       const metodo = quartoEditId ? 'PATCH' : 'POST';
@@ -451,10 +532,7 @@ export default function MapaQuartosSection({
 
       const json = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setFeedback({
-          tipo: 'erro',
-          texto: json.error || 'Erro ao salvar dados do quarto.',
-        });
+        setErroQuartoForm(json.error || 'Erro ao salvar dados do quarto.');
         return;
       }
 
@@ -462,7 +540,7 @@ export default function MapaQuartosSection({
       setFeedback({ tipo: 'ok', texto: 'Acomodação atualizada com sucesso.' });
       router.refresh();
     } catch {
-      setFeedback({ tipo: 'erro', texto: 'Erro de conexão ao salvar quarto.' });
+      setErroQuartoForm('Erro de conexão ao salvar quarto.');
     } finally {
       setBusyId(null);
     }
@@ -470,35 +548,86 @@ export default function MapaQuartosSection({
 
   const handleCriarWalkIn = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErroWalkInGeral(null);
+
+    const payloadBruto = {
+      nome: walkInNome,
+      email: walkInEmail,
+      whatsapp: walkInWhats,
+      quartoId: walkInQuartoId,
+      checkIn: walkInCheckIn,
+      checkOut: walkInCheckOut,
+      metodoPagamento: walkInMetodo,
+      pagoIntegralNoAto: true,
+    };
+
+    const validacao = createReservaBalcaoSchema.safeParse(payloadBruto);
+    if (!validacao.success) {
+      const novosErros: ErrosWalkInCampos = {};
+      for (const issue of validacao.error.issues) {
+        const campo = issue.path[0] as keyof ErrosWalkInCampos | undefined;
+        if (campo && !novosErros[campo]) {
+          novosErros[campo] = issue.message;
+        }
+      }
+      setErrosWalkIn(novosErros);
+      setErroWalkInGeral(
+        'Revise os campos destacados antes de confirmar a hospedagem.'
+      );
+      return;
+    }
+
+    if (validacao.data.checkIn < hojeISO) {
+      setErrosWalkIn({
+        checkIn: 'A data de entrada não pode ser anterior a hoje.',
+      });
+      setErroWalkInGeral('Verifique a data de entrada informada.');
+      return;
+    }
+
+    const quartoSelecionado = quartosEnriquecidos.find(
+      (q) => q.id === validacao.data.quartoId
+    );
+    if (quartoSelecionado?.statusEfetivo === 'MANUTENCAO') {
+      setErrosWalkIn({
+        quartoId: 'Este quarto está em manutenção e não pode receber hóspedes.',
+      });
+      setErroWalkInGeral('Escolha um quarto disponível.');
+      return;
+    }
+
+    if (
+      quartoSelecionado?.statusEfetivo === 'OCUPADO' &&
+      validacao.data.checkIn <= hojeISO
+    ) {
+      setErrosWalkIn({
+        quartoId: 'Este quarto já está ocupado hoje. Selecione outro quarto ou data.',
+      });
+      setErroWalkInGeral('Quarto ocupado na data selecionada.');
+      return;
+    }
+
+    setErrosWalkIn({});
     setBusyId('saving-walkin');
-    setFeedback(null);
 
     try {
       const res = await fetch(`/api/admin/${encodeURIComponent(slug)}/reservas`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          nome: walkInNome.trim(),
-          email: walkInEmail.trim().toLowerCase(),
-          whatsapp: walkInWhats.trim(),
-          quartoId: walkInQuartoId,
-          checkIn: walkInCheckIn,
-          checkOut: walkInCheckOut,
-          metodoPagamento: walkInMetodo,
-          pagoIntegralNoAto: true,
-        }),
+        body: JSON.stringify(payloadBruto),
       });
 
       const json = (await res.json().catch(() => ({}))) as {
         error?: string;
+        field?: keyof ErrosWalkInCampos;
         codigoLocalizador?: string;
       };
 
       if (!res.ok) {
-        setFeedback({
-          tipo: 'erro',
-          texto: json.error || 'Não foi possível registrar a reserva.',
-        });
+        if (json.field) {
+          setErrosWalkIn({ [json.field]: json.error || 'Valor inválido.' });
+        }
+        setErroWalkInGeral(json.error || 'Não foi possível registrar a reserva.');
         return;
       }
 
@@ -506,6 +635,7 @@ export default function MapaQuartosSection({
       setWalkInEmail('');
       setWalkInWhats('');
       setWalkInCheckOut('');
+      setErrosWalkIn({});
       setModalAtivo(null);
       setFeedback({
         tipo: 'ok',
@@ -513,7 +643,7 @@ export default function MapaQuartosSection({
       });
       router.refresh();
     } catch {
-      setFeedback({ tipo: 'erro', texto: 'Erro de conexão ao registrar reserva.' });
+      setErroWalkInGeral('Erro de conexão ao registrar reserva.');
     } finally {
       setBusyId(null);
     }
@@ -551,43 +681,22 @@ export default function MapaQuartosSection({
         }
       `}</style>
 
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p
-            className="text-[11px] font-bold uppercase tracking-[0.16em] mb-1"
-            style={{ color: corPrimaria }}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight">
+          Status dos quartos
+        </h1>
+
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={abrirModalNovoQuarto}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold text-white shadow-xs transition-all hover:-translate-y-0.5 hover:opacity-95 cursor-pointer"
+            style={{ backgroundColor: corSecundaria }}
           >
-            Operação de recepção
-          </p>
-          <h2 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight">
-            Status dos quartos
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Atualização em tempo real · Hoje, {dataHojeExtenso}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200/70 text-xs font-semibold text-emerald-800">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-600" />
-            </span>
-            Operação online
-          </span>
-
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={abrirModalNovoQuarto}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white shadow-xs transition-all hover:-translate-y-0.5 hover:opacity-95 cursor-pointer"
-              style={{ backgroundColor: corSecundaria }}
-            >
-              <Plus className="w-4 h-4" />
-              Novo quarto
-            </button>
-          )}
-        </div>
+            <Plus className="w-4 h-4" />
+            Novo quarto
+          </button>
+        )}
       </div>
 
       {feedback && (
@@ -623,6 +732,13 @@ export default function MapaQuartosSection({
             <div className="inline-flex flex-wrap items-center gap-1 p-1.5 rounded-2xl bg-slate-200/65 border border-slate-200/80">
               {abasFiltro.map((aba) => {
                 const ativo = filtroStatus === aba.id;
+                const corContadorAtivo =
+                  aba.id === 'OCUPADO'
+                    ? 'bg-red-50 text-red-700'
+                    : aba.id === 'RESERVADO'
+                      ? 'bg-amber-50 text-amber-700'
+                      : 'bg-emerald-50 text-emerald-700';
+
                 return (
                   <button
                     key={aba.id}
@@ -637,9 +753,7 @@ export default function MapaQuartosSection({
                     <span>{aba.label}</span>
                     <span
                       className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold ${
-                        ativo
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-slate-200/90 text-slate-600'
+                        ativo ? corContadorAtivo : 'bg-slate-200/90 text-slate-600'
                       }`}
                     >
                       {aba.qtd}
@@ -656,10 +770,12 @@ export default function MapaQuartosSection({
                 onChange={(e) => setFiltroAndar(e.target.value)}
                 className="appearance-none bg-white border border-slate-200 hover:border-slate-300 rounded-xl pl-4 pr-9 py-2.5 text-xs font-semibold text-slate-700 shadow-2xs outline-none cursor-pointer transition-all"
               >
-                <option value="TODOS">Todos os andares</option>
-                {andaresDisponiveis.map((andar) => (
-                  <option key={andar} value={andar}>
-                    {andar}
+                <option value="TODOS">
+                  Todos os andares ({quartosEnriquecidos.length})
+                </option>
+                {opcoesAndares.map((item) => (
+                  <option key={item.nome} value={item.nome}>
+                    {item.nome} ({item.qtd} {item.qtd === 1 ? 'quarto' : 'quartos'})
                   </option>
                 ))}
               </select>
@@ -690,7 +806,7 @@ export default function MapaQuartosSection({
                     <div className="p-5 pb-4">
                       <div className="flex items-center justify-between gap-2 mb-2.5">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                          Quarto
+                          Quarto · {q.andar}
                         </span>
 
                         <div className="flex items-center gap-1.5">
@@ -787,7 +903,7 @@ export default function MapaQuartosSection({
                               )
                             }
                             title="Concluir estadia e liberar quarto"
-                            className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-[11px] font-bold text-slate-700 hover:text-blue-700 transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                            className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-[11px] font-bold text-red-700 transition-colors shrink-0 cursor-pointer disabled:opacity-50"
                           >
                             {isBusy ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -799,7 +915,7 @@ export default function MapaQuartosSection({
                           <button
                             type="button"
                             disabled={Boolean(isBusy)}
-                            onClick={() => handleLiberarManutencao(q)}
+                            onClick={() => handleLiberarQuartoFisico(q)}
                             className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-emerald-50 text-[11px] font-bold text-slate-700 hover:text-emerald-700 transition-colors shrink-0 cursor-pointer"
                           >
                             Liberar
@@ -827,12 +943,17 @@ export default function MapaQuartosSection({
                           <button
                             type="button"
                             disabled={Boolean(isBusy)}
-                            onClick={() =>
-                              handleAcaoReservaRapida(
-                                q.reservaReservada!.id,
-                                'INICIAR_CHECKIN'
-                              )
-                            }
+                            onClick={() => {
+                              if (q.reservaReservada!.saldoPendente > 0) {
+                                setBuscaVoucher(q.reservaReservada!.codigoLocalizador);
+                                setModalAtivo('VOUCHER');
+                              } else {
+                                handleAcaoReservaRapida(
+                                  q.reservaReservada!.id,
+                                  'INICIAR_CHECKIN'
+                                );
+                              }
+                            }}
                             className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold shrink-0 transition-colors cursor-pointer disabled:opacity-50"
                           >
                             {isBusy ? (
@@ -864,7 +985,7 @@ export default function MapaQuartosSection({
                         <button
                           type="button"
                           disabled={Boolean(isBusy)}
-                          onClick={() => handleLiberarManutencao(q)}
+                          onClick={() => handleLiberarQuartoFisico(q)}
                           className="text-[11px] font-bold text-teal-700 hover:underline shrink-0 cursor-pointer disabled:opacity-50"
                         >
                           {isBusy ? '...' : 'Liberar'}
@@ -957,7 +1078,7 @@ export default function MapaQuartosSection({
               className="group w-full p-4 rounded-2xl border border-slate-200/90 hover:border-slate-300 bg-white hover:bg-slate-50/70 text-left flex items-center justify-between gap-3 transition-all cursor-pointer"
             >
               <div className="flex items-center gap-3.5">
-                <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-red-50 text-red-700 flex items-center justify-center shrink-0">
                   <LogOut className="w-5 h-5" />
                 </div>
                 <div>
@@ -997,7 +1118,7 @@ export default function MapaQuartosSection({
           <div className="pt-5 border-t border-slate-100 space-y-3.5">
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900">Resumo do dia</h4>
-              <span className="text-[11px] font-medium text-slate-400">Tempo real</span>
+              <span className="text-[11px] font-medium text-slate-400">Hoje</span>
             </div>
 
             <div className="space-y-2.5 text-xs">
@@ -1040,10 +1161,10 @@ export default function MapaQuartosSection({
             <div className="flex items-center justify-between mb-5">
               <div>
                 <h3 className="text-lg font-bold text-slate-900">
-                  Registrar Hóspede (Balcão)
+                  Nova Reserva de Balcão
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Cria a reserva presencial e contabiliza no caixa da recepção
+                  Preencha os dados válidos do hóspede para registrar a estadia
                 </p>
               </div>
               <button
@@ -1055,54 +1176,140 @@ export default function MapaQuartosSection({
               </button>
             </div>
 
-            <form onSubmit={handleCriarWalkIn} className="space-y-4">
+            {erroWalkInGeral && (
+              <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                <span>{erroWalkInGeral}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleCriarWalkIn} noValidate className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Quarto selecionado
                 </label>
                 <select
                   value={walkInQuartoId}
-                  onChange={(e) => setWalkInQuartoId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white"
+                  onChange={(e) => {
+                    setWalkInQuartoId(e.target.value);
+                    if (errosWalkIn.quartoId) {
+                      setErrosWalkIn((prev) => ({ ...prev, quartoId: undefined }));
+                    }
+                  }}
+                  className={`w-full px-3.5 py-2.5 border rounded-xl text-sm bg-white outline-none ${
+                    errosWalkIn.quartoId ? 'border-red-400' : 'border-slate-200'
+                  }`}
                 >
                   {quartosEnriquecidos.map((q) => (
-                    <option key={q.id} value={q.id}>
-                      Quarto {q.numero} — {q.tipo} ({formatBRL(q.valorDiaria)}/noite)
+                    <option
+                      key={q.id}
+                      value={q.id}
+                      disabled={q.statusEfetivo === 'MANUTENCAO'}
+                    >
+                      Quarto {q.numero} ({q.andar}) — {q.tipo} ({formatBRL(q.valorDiaria)}/noite)
+                      {q.statusEfetivo === 'MANUTENCAO'
+                        ? ' [Manutenção]'
+                        : q.statusEfetivo === 'OCUPADO'
+                          ? ' [Ocupado hoje]'
+                          : ''}
                     </option>
                   ))}
                 </select>
+                {errosWalkIn.quartoId && (
+                  <p className="text-[11px] font-medium text-red-600 mt-1">
+                    {errosWalkIn.quartoId}
+                  </p>
+                )}
               </div>
 
-              <input
-                type="text"
-                required
-                minLength={3}
-                maxLength={100}
-                value={walkInNome}
-                onChange={(e) => setWalkInNome(e.target.value)}
-                placeholder="Nome completo do hóspede"
-                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
-              />
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="email"
-                  required
-                  value={walkInEmail}
-                  onChange={(e) => setWalkInEmail(e.target.value)}
-                  placeholder="E-mail do hóspede"
-                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
-                />
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nome completo do hóspede
+                </label>
                 <input
                   type="text"
                   required
-                  minLength={10}
-                  maxLength={20}
-                  value={walkInWhats}
-                  onChange={(e) => setWalkInWhats(e.target.value)}
-                  placeholder="WhatsApp com DDD"
-                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
+                  maxLength={100}
+                  value={walkInNome}
+                  onChange={(e) => {
+                    setWalkInNome(e.target.value);
+                    if (errosWalkIn.nome) {
+                      setErrosWalkIn((prev) => ({ ...prev, nome: undefined }));
+                    }
+                  }}
+                  placeholder="Ex.: João Silva"
+                  className={`w-full px-3.5 py-2.5 border rounded-xl text-sm outline-none ${
+                    errosWalkIn.nome
+                      ? 'border-red-400 bg-red-50/30'
+                      : 'border-slate-200 focus:border-slate-400'
+                  }`}
                 />
+                {errosWalkIn.nome && (
+                  <p className="text-[11px] font-medium text-red-600 mt-1">
+                    {errosWalkIn.nome}
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    E-mail
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    maxLength={120}
+                    value={walkInEmail}
+                    onChange={(e) => {
+                      setWalkInEmail(e.target.value);
+                      if (errosWalkIn.email) {
+                        setErrosWalkIn((prev) => ({ ...prev, email: undefined }));
+                      }
+                    }}
+                    placeholder="hospede@email.com"
+                    className={`w-full px-3.5 py-2.5 border rounded-xl text-sm outline-none ${
+                      errosWalkIn.email
+                        ? 'border-red-400 bg-red-50/30'
+                        : 'border-slate-200 focus:border-slate-400'
+                    }`}
+                  />
+                  {errosWalkIn.email && (
+                    <p className="text-[11px] font-medium text-red-600 mt-1">
+                      {errosWalkIn.email}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    WhatsApp com DDD
+                  </label>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    required
+                    maxLength={15}
+                    value={walkInWhats}
+                    onChange={(e) => {
+                      setWalkInWhats(formatarTelefoneInput(e.target.value));
+                      if (errosWalkIn.whatsapp) {
+                        setErrosWalkIn((prev) => ({ ...prev, whatsapp: undefined }));
+                      }
+                    }}
+                    placeholder="(92) 99999-9999"
+                    className={`w-full px-3.5 py-2.5 border rounded-xl text-sm outline-none ${
+                      errosWalkIn.whatsapp
+                        ? 'border-red-400 bg-red-50/30'
+                        : 'border-slate-200 focus:border-slate-400'
+                    }`}
+                  />
+                  {errosWalkIn.whatsapp && (
+                    <p className="text-[11px] font-medium text-red-600 mt-1">
+                      {errosWalkIn.whatsapp}
+                    </p>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -1115,10 +1322,27 @@ export default function MapaQuartosSection({
                     required
                     min={hojeISO}
                     value={walkInCheckIn}
-                    onChange={(e) => setWalkInCheckIn(e.target.value)}
-                    className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
+                    onChange={(e) => {
+                      const novaEntrada = e.target.value;
+                      setWalkInCheckIn(novaEntrada);
+                      if (walkInCheckOut && walkInCheckOut <= novaEntrada) {
+                        setWalkInCheckOut('');
+                      }
+                      if (errosWalkIn.checkIn) {
+                        setErrosWalkIn((prev) => ({ ...prev, checkIn: undefined }));
+                      }
+                    }}
+                    className={`w-full px-3.5 py-2.5 border rounded-xl text-sm outline-none ${
+                      errosWalkIn.checkIn ? 'border-red-400' : 'border-slate-200'
+                    }`}
                   />
+                  {errosWalkIn.checkIn && (
+                    <p className="text-[11px] font-medium text-red-600 mt-1">
+                      {errosWalkIn.checkIn}
+                    </p>
+                  )}
                 </div>
+
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Saída
@@ -1128,11 +1352,35 @@ export default function MapaQuartosSection({
                     required
                     min={walkInCheckIn || hojeISO}
                     value={walkInCheckOut}
-                    onChange={(e) => setWalkInCheckOut(e.target.value)}
-                    className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
+                    onChange={(e) => {
+                      setWalkInCheckOut(e.target.value);
+                      if (errosWalkIn.checkOut) {
+                        setErrosWalkIn((prev) => ({ ...prev, checkOut: undefined }));
+                      }
+                    }}
+                    className={`w-full px-3.5 py-2.5 border rounded-xl text-sm outline-none ${
+                      errosWalkIn.checkOut ? 'border-red-400' : 'border-slate-200'
+                    }`}
                   />
+                  {errosWalkIn.checkOut && (
+                    <p className="text-[11px] font-medium text-red-600 mt-1">
+                      {errosWalkIn.checkOut}
+                    </p>
+                  )}
                 </div>
               </div>
+
+              {resumoWalkIn && (
+                <div className="px-4 py-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200/70 flex items-center justify-between text-xs">
+                  <span className="font-medium text-emerald-900">
+                    Estadia de {resumoWalkIn.dias}{' '}
+                    {resumoWalkIn.dias === 1 ? 'diária' : 'diárias'}
+                  </span>
+                  <strong className="font-bold text-emerald-800 text-sm">
+                    {formatBRL(resumoWalkIn.total)}
+                  </strong>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1177,7 +1425,7 @@ export default function MapaQuartosSection({
                   Localizar Voucher para Check-in
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Busque pelo código localizador (#HS...) ou nome do hóspede
+                  Pesquise pelo código localizador, nome do hóspede ou número do quarto
                 </p>
               </div>
               <button
@@ -1189,76 +1437,91 @@ export default function MapaQuartosSection({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 mb-4">
-              <div className="sm:col-span-7 relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={buscaVoucher}
-                  onChange={(e) => setBuscaVoucher(e.target.value)}
-                  placeholder="Código #HS ou nome..."
-                  className="w-full pl-9 pr-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
-                />
-              </div>
-              <div className="sm:col-span-5">
-                <select
-                  value={metodoSaldoCheckin}
-                  onChange={(e) =>
-                    setMetodoSaldoCheckin(e.target.value as MetodoRecebimento)
-                  }
-                  title="Método para quitação do saldo restante de 70%"
-                  className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-xs font-semibold bg-white text-slate-700"
-                >
-                  <option value="PIX">Saldo em Pix</option>
-                  <option value="CARTAO_CREDITO">Saldo no Crédito</option>
-                  <option value="CARTAO_DEBITO">Saldo no Débito</option>
-                  <option value="DINHEIRO">Saldo em Dinheiro</option>
-                </select>
-              </div>
+            <div className="relative mb-4">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={buscaVoucher}
+                onChange={(e) => setBuscaVoucher(e.target.value)}
+                placeholder="Buscar por código (#HS...), hóspede ou quarto..."
+                className="w-full pl-9 pr-3.5 py-2.5 border border-slate-200 rounded-xl text-sm outline-none focus:border-slate-400"
+              />
             </div>
 
-            <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 border border-slate-100 rounded-2xl">
-              {reservasAguardandoCheckin.map((r) => (
-                <div
-                  key={r.id}
-                  className="p-3.5 flex items-center justify-between gap-3 hover:bg-slate-50"
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-slate-900 truncate">
-                      <span className="font-mono text-emerald-700">
-                        #{r.codigoLocalizador}
-                      </span>{' '}
-                      · {r.hospedeNome}
-                    </p>
-                    <p className="text-[11px] text-slate-500">
-                      Quarto {r.quartoNumero} ({r.quartoTipo}) · Saldo a receber:{' '}
-                      <strong className="text-slate-800">
-                        {formatBRL(r.saldoPendente)}
-                      </strong>
-                    </p>
-                  </div>
+            <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 border border-slate-100 rounded-2xl">
+              {reservasAguardandoCheckin.map((r) => {
+                const possuiRestante = r.saldoPendente > 0;
+                const metodoEscolhido = metodosPorReserva[r.id] || 'PIX';
 
-                  <button
-                    type="button"
-                    disabled={busyId === r.id}
-                    onClick={() =>
-                      handleAcaoReservaRapida(
-                        r.id,
-                        'INICIAR_CHECKIN',
-                        metodoSaldoCheckin
-                      )
-                    }
-                    className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                return (
+                  <div
+                    key={r.id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70"
                   >
-                    {busyId === r.id ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <LogIn className="w-3.5 h-3.5" />
-                    )}
-                    Check-in
-                  </button>
-                </div>
-              ))}
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">
+                        <span className="font-mono text-emerald-700">
+                          #{r.codigoLocalizador}
+                        </span>{' '}
+                        · {r.hospedeNome}
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Quarto {r.quartoNumero} ({r.quartoTipo})
+                      </p>
+                      {possuiRestante ? (
+                        <p className="text-[11px] text-amber-700 font-semibold mt-1">
+                          70% restante a cobrar na entrada: {formatBRL(r.saldoPendente)}
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-emerald-700 font-semibold mt-1">
+                          Reserva 100% quitada
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {possuiRestante && (
+                        <select
+                          aria-label="Como o hóspede pagou os 70% restantes na recepção"
+                          value={metodoEscolhido}
+                          onChange={(e) =>
+                            setMetodosPorReserva((prev) => ({
+                              ...prev,
+                              [r.id]: e.target.value as MetodoRecebimento,
+                            }))
+                          }
+                          className="px-2.5 py-2 border border-slate-200 rounded-xl text-xs font-semibold bg-white text-slate-700"
+                        >
+                          <option value="PIX">Pix</option>
+                          <option value="CARTAO_CREDITO">Crédito</option>
+                          <option value="CARTAO_DEBITO">Débito</option>
+                          <option value="DINHEIRO">Dinheiro</option>
+                        </select>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={busyId === r.id}
+                        onClick={() =>
+                          handleAcaoReservaRapida(
+                            r.id,
+                            'INICIAR_CHECKIN',
+                            metodoEscolhido
+                          )
+                        }
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                      >
+                        {busyId === r.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <LogIn className="w-3.5 h-3.5" />
+                        )}
+                        Check-in
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
 
               {reservasAguardandoCheckin.length === 0 && (
                 <p className="py-8 text-center text-xs text-slate-400">
@@ -1313,7 +1576,7 @@ export default function MapaQuartosSection({
                     onClick={() =>
                       handleAcaoReservaRapida(r.id, 'FINALIZAR_ESTADIA')
                     }
-                    className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                    className="px-3 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
                   >
                     {busyId === r.id ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1347,7 +1610,7 @@ export default function MapaQuartosSection({
                 </h3>
                 <p className="text-xs text-slate-500">
                   {isAdmin
-                    ? 'Ajuste número, categoria, tarifa da diária e disponibilidade.'
+                    ? 'Use 101–199 (1º andar), 201–299 (2º andar) ou 301+ (Último andar).'
                     : 'Perfil Recepção: permitido atualizar o status operacional do quarto.'}
                 </p>
               </div>
@@ -1359,6 +1622,13 @@ export default function MapaQuartosSection({
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {erroQuartoForm && (
+              <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                <span>{erroQuartoForm}</span>
+              </div>
+            )}
 
             <form onSubmit={handleSalvarQuarto} className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
