@@ -8,6 +8,9 @@ const nomeCompletoRegex =
 const emailEstritoRegex =
   /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
+const passaporteRegex = /^[A-Z0-9]{5,20}$/;
+const docCivilRegex = /^[A-Za-z0-9./-]{4,25}$/;
+
 const usuarioSchema = z
   .string()
   .trim()
@@ -33,6 +36,68 @@ export function validarWhatsappBrasil(valor: string): boolean {
   }
 
   return true;
+}
+
+export function validarTelefoneGeral(valor: string): boolean {
+  const digitos = valor.replace(/\D/g, '');
+  if (digitos.length < 8 || digitos.length > 15) return false;
+  if (/^(\d)\1+$/.test(digitos)) return false;
+  return true;
+}
+
+export function validarCpfBrasil(valor: string): boolean {
+  const cpf = valor.replace(/\D/g, '');
+  if (cpf.length !== 11) return false;
+  if (/^(\d)\1{10}$/.test(cpf)) return false;
+
+  let soma = 0;
+  for (let i = 0; i < 9; i++) {
+    soma += Number(cpf[i]) * (10 - i);
+  }
+  let resto = (soma * 10) % 11;
+  if (resto === 10) resto = 0;
+  if (resto !== Number(cpf[9])) return false;
+
+  soma = 0;
+  for (let i = 0; i < 10; i++) {
+    soma += Number(cpf[i]) * (11 - i);
+  }
+  resto = (soma * 10) % 11;
+  if (resto === 10) resto = 0;
+  return resto === Number(cpf[10]);
+}
+
+function dataCalendarioValida(iso: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+export function calcularIdadeAnos(dataNascISO: string): number {
+  if (!dataCalendarioValida(dataNascISO)) return -1;
+  const [anoNasc, mesNasc, diaNasc] = dataNascISO.split('-').map(Number);
+
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Manaus',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+
+  const anoRef = Number(parts.find((p) => p.type === 'year')?.value ?? '2026');
+  const mesRef = Number(parts.find((p) => p.type === 'month')?.value ?? '1');
+  const diaRef = Number(parts.find((p) => p.type === 'day')?.value ?? '1');
+
+  let idade = anoRef - anoNasc;
+  if (mesRef < mesNasc || (mesRef === mesNasc && diaRef < diaNasc)) {
+    idade--;
+  }
+  return idade;
 }
 
 function validarIntervaloDatasISO(
@@ -79,6 +144,313 @@ function validarIntervaloDatasISO(
     });
   }
 }
+
+const hospedeFnrhBaseSchema = z
+  .object({
+    nomeCompleto: z
+      .string()
+      .trim()
+      .transform((v) => v.replace(/\s+/g, ' '))
+      .pipe(
+        z
+          .string()
+          .min(4, 'Informe nome e sobrenome completos.')
+          .max(120, 'Nome muito longo.')
+          .regex(
+            nomeCompletoRegex,
+            'Informe nome e sobrenome válidos (apenas letras).'
+          )
+      ),
+    tipoDocumento: z.enum(['CPF', 'RG', 'PASSAPORTE', 'CERTIDAO_NASCIMENTO']),
+    documento: z.string().trim().min(4, 'Informe o documento.').max(25),
+    dataNascimento: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Informe uma data de nascimento válida.'),
+    nacionalidade: z
+      .string()
+      .trim()
+      .min(2, 'Informe a nacionalidade.')
+      .max(60, 'Nacionalidade muito longa.'),
+    vinculoResponsavel: z
+      .enum([
+        'ADULTO_SEM_VINCULO',
+        'PAI_MAE',
+        'RESPONSAVEL_LEGAL',
+        'AUTORIZACAO_PAIS',
+        'AUTORIZACAO_JUDICIAL',
+      ])
+      .default('ADULTO_SEM_VINCULO'),
+    autorizacaoConferida: z.boolean().default(false),
+    telefone: z.string().trim().max(25),
+    email: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(120, 'E-mail muito longo.')
+      .optional()
+      .nullable()
+      .transform((v) => (v && v.length > 0 ? v : null)),
+    cep: z
+      .string()
+      .trim()
+      .max(15, 'CEP inválido.')
+      .optional()
+      .nullable()
+      .transform((v) => (v && v.length > 0 ? v.replace(/[^0-9A-Za-z-]/g, '') : null)),
+    endereco: z
+      .string()
+      .trim()
+      .min(5, 'Informe o endereço completo (rua, número e bairro).')
+      .max(180, 'Endereço muito longo.'),
+    cidade: z
+      .string()
+      .trim()
+      .min(2, 'Informe a cidade.')
+      .max(80, 'Cidade muito longa.'),
+    estado: z
+      .string()
+      .trim()
+      .min(2, 'Informe o estado / UF.')
+      .max(50, 'Estado muito longo.'),
+    pais: z
+      .string()
+      .trim()
+      .min(2, 'Informe o país.')
+      .max(60, 'País muito longo.'),
+  })
+  .strict();
+
+export const titularFnrhSchema = hospedeFnrhBaseSchema.transform(
+  (dados, ctx) => {
+    const idade = calcularIdadeAnos(dados.dataNascimento);
+    if (idade < 0 || idade > 120) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['dataNascimento'],
+        message: 'Data de nascimento inválida.',
+      });
+      return z.NEVER;
+    }
+
+    if (idade < 18) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['dataNascimento'],
+        message: 'O titular da reserva deve ser maior de 18 anos.',
+      });
+      return z.NEVER;
+    }
+
+    if (dados.tipoDocumento === 'CPF') {
+      if (!validarCpfBrasil(dados.documento)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['documento'],
+          message: 'CPF do titular inválido. Verifique os dígitos informados.',
+        });
+        return z.NEVER;
+      }
+    } else if (dados.tipoDocumento === 'PASSAPORTE') {
+      const passLimpo = dados.documento
+        .replace(/[^A-Za-z0-9]/g, '')
+        .toUpperCase();
+      if (!passaporteRegex.test(passLimpo)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['documento'],
+          message:
+            'Passaporte inválido (use letras e números, 5 a 20 caracteres).',
+        });
+        return z.NEVER;
+      }
+    } else {
+      if (!docCivilRegex.test(dados.documento)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['documento'],
+          message: 'Informe um número de documento válido.',
+        });
+        return z.NEVER;
+      }
+    }
+
+    if (!validarTelefoneGeral(dados.telefone)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['telefone'],
+        message: 'Informe um telefone válido com DDD ou DDI.',
+      });
+      return z.NEVER;
+    }
+
+    if (!dados.email || !emailEstritoRegex.test(dados.email)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['email'],
+        message: 'Informe um e-mail válido para o titular.',
+      });
+      return z.NEVER;
+    }
+
+    return {
+      ...dados,
+      telefone: dados.telefone.replace(/\D/g, ''),
+      vinculoResponsavel: 'ADULTO_SEM_VINCULO' as const,
+      autorizacaoConferida: false,
+    };
+  }
+);
+
+export const acompanhanteFnrhSchema = hospedeFnrhBaseSchema.transform(
+  (dados, ctx) => {
+    const idade = calcularIdadeAnos(dados.dataNascimento);
+    if (idade < 0 || idade > 120) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['dataNascimento'],
+        message: 'Data de nascimento inválida.',
+      });
+      return z.NEVER;
+    }
+
+    const ehMenor = idade < 18;
+
+    if (dados.tipoDocumento === 'CPF') {
+      if (!validarCpfBrasil(dados.documento)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['documento'],
+          message: 'CPF inválido. Verifique os dígitos informados.',
+        });
+        return z.NEVER;
+      }
+    } else if (dados.tipoDocumento === 'PASSAPORTE') {
+      const passLimpo = dados.documento
+        .replace(/[^A-Za-z0-9]/g, '')
+        .toUpperCase();
+      if (!passaporteRegex.test(passLimpo)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['documento'],
+          message:
+            'Passaporte inválido (use letras e números, 5 a 20 caracteres).',
+        });
+        return z.NEVER;
+      }
+    } else {
+      if (!docCivilRegex.test(dados.documento)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['documento'],
+          message: 'Informe o número da certidão de nascimento ou RG.',
+        });
+        return z.NEVER;
+      }
+    }
+
+    if (ehMenor) {
+      if (dados.vinculoResponsavel === 'ADULTO_SEM_VINCULO') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['vinculoResponsavel'],
+          message:
+            'Selecione o vínculo ou autorização legal para o acompanhante menor de 18 anos (ECA Art. 82).',
+        });
+        return z.NEVER;
+      }
+
+      if (!dados.autorizacaoConferida) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['autorizacaoConferida'],
+          message:
+            'Confirme a conferência do documento de identificação e vínculo/autorização do menor.',
+        });
+        return z.NEVER;
+      }
+    }
+
+    if (dados.telefone.trim().length > 0 && !validarTelefoneGeral(dados.telefone)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['telefone'],
+        message: 'Telefone inválido.',
+      });
+      return z.NEVER;
+    }
+
+    if (dados.email && !emailEstritoRegex.test(dados.email)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['email'],
+        message: 'E-mail inválido.',
+      });
+      return z.NEVER;
+    }
+
+    return {
+      ...dados,
+      telefone: dados.telefone.replace(/\D/g, ''),
+      vinculoResponsavel: ehMenor
+        ? dados.vinculoResponsavel
+        : ('ADULTO_SEM_VINCULO' as const),
+      autorizacaoConferida: ehMenor ? dados.autorizacaoConferida : false,
+    };
+  }
+);
+
+export const fnrhCheckinSchema = z
+  .object({
+    motivoViagem: z.enum([
+      'LAZER',
+      'NEGOCIOS',
+      'EVENTOS',
+      'SAUDE',
+      'ESTUDOS',
+      'RELIGIAO',
+      'OUTROS',
+    ]),
+    meioTransporte: z.enum([
+      'AVIAO',
+      'AUTOMOVEL',
+      'ONIBUS',
+      'EMBARCACAO',
+      'MOTO',
+      'OUTROS',
+    ]),
+    titular: titularFnrhSchema,
+    acompanhantes: z.array(acompanhanteFnrhSchema).max(19).default([]),
+  })
+  .strict()
+  .superRefine((dados, ctx) => {
+    const docNormalizado = (
+      tipo: 'CPF' | 'RG' | 'PASSAPORTE' | 'CERTIDAO_NASCIMENTO',
+      doc: string
+    ) => {
+      if (tipo === 'CPF') return `CPF:${doc.replace(/\D/g, '')}`;
+      if (tipo === 'PASSAPORTE') {
+        return `PASS:${doc.replace(/[^A-Za-z0-9]/g, '').toUpperCase()}`;
+      }
+      return `${tipo}:${doc.replace(/[^A-Za-z0-9]/g, '').toUpperCase()}`;
+    };
+
+    const vistos = new Set<string>([
+      docNormalizado(dados.titular.tipoDocumento, dados.titular.documento),
+    ]);
+
+    dados.acompanhantes.forEach((acomp, index) => {
+      const chave = docNormalizado(acomp.tipoDocumento, acomp.documento);
+      if (vistos.has(chave)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['acompanhantes', index, 'documento'],
+          message: 'Documento duplicado nesta mesma reserva.',
+        });
+      } else {
+        vistos.add(chave);
+      }
+    });
+  });
 
 export const adminLoginSchema = z
   .object({
@@ -186,6 +558,7 @@ export const updateReservaStatusSchema = z
       .enum(['PIX', 'CARTAO_CREDITO', 'CARTAO_DEBITO', 'DINHEIRO'])
       .optional(),
     confirmarQuitacaoSaldo: z.boolean().optional(),
+    fnrh: fnrhCheckinSchema.optional(),
     novoQuartoId: z.string().uuid('Selecione uma acomodação válida.').optional(),
     checkIn: z
       .string()
@@ -200,6 +573,15 @@ export const updateReservaStatusSchema = z
   })
   .strict()
   .superRefine((dados, ctx) => {
+    if (dados.acao === 'INICIAR_CHECKIN' && !dados.fnrh) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['fnrh'],
+        message:
+          'O preenchimento da Ficha de cadastro do hóspede é obrigatório no check-in.',
+      });
+    }
+
     if (dados.acao === 'ALTERAR_DATAS') {
       if (!dados.checkIn) {
         ctx.addIssue({

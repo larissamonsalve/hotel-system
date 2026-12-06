@@ -7,6 +7,7 @@ import {
   CheckCheck,
   CheckCircle2,
   Clock,
+  FileCheck2,
   Loader2,
   LogIn,
   MessageCircle,
@@ -19,9 +20,8 @@ import { StatusReserva } from '@prisma/client';
 import { DashboardOverviewData } from '@/services/admin-dashboard.service';
 import { renderReservaStatusBadge } from './OverviewSection';
 import ModalAlterarDatasReserva from './ModalAlterarDatasReserva';
-import ModalQuitacaoCheckout, {
-  ModoQuitacaoReserva,
-} from './ModalQuitacaoCheckout';
+import ModalQuitacaoCheckout from './ModalQuitacaoCheckout';
+import ModalCheckinFnrh from './ModalCheckinFnrh';
 
 interface ReservasLeadsSectionProps {
   mode: 'reservas' | 'leads';
@@ -74,28 +74,25 @@ export default function ReservasLeadsSection({
   const [reservaEditandoDatas, setReservaEditandoDatas] = useState<
     DashboardOverviewData['reservas'][number] | null
   >(null);
-  const [modalQuitacao, setModalQuitacao] = useState<{
+  const [modalFicha, setModalFicha] = useState<{
     reserva: DashboardOverviewData['reservas'][number];
-    modo: ModoQuitacaoReserva;
+    modo: 'CHECKIN' | 'LEITURA';
   } | null>(null);
+  const [reservaQuitacaoCheckout, setReservaQuitacaoCheckout] = useState<
+    DashboardOverviewData['reservas'][number] | null
+  >(null);
 
   const q = searchQuery.trim().toLowerCase();
 
-  const handleCheckinReserva = (
-    reserva: DashboardOverviewData['reservas'][number]
-  ) => {
-    if (reserva.saldoPendente > 0) {
-      setModalQuitacao({ reserva, modo: 'CHECKIN' });
-      return;
-    }
-    void handleAcaoReserva(reserva, 'INICIAR_CHECKIN');
+  const obterCapacidadeQuarto = (quartoId: string): number => {
+    return data.quartos.find((quarto) => quarto.id === quartoId)?.capacidade || 2;
   };
 
   const handleCheckoutReserva = (
     reserva: DashboardOverviewData['reservas'][number]
   ) => {
     if (reserva.saldoPendente > 0) {
-      setModalQuitacao({ reserva, modo: 'CHECKOUT' });
+      setReservaQuitacaoCheckout(reserva);
       return;
     }
     void handleAcaoReserva(reserva, 'FINALIZAR_ESTADIA');
@@ -103,7 +100,7 @@ export default function ReservasLeadsSection({
 
   const handleAcaoReserva = async (
     reserva: DashboardOverviewData['reservas'][number],
-    acao: 'CONFIRMAR_BALCAO' | 'INICIAR_CHECKIN' | 'FINALIZAR_ESTADIA' | 'CANCELAR'
+    acao: 'CONFIRMAR_BALCAO' | 'FINALIZAR_ESTADIA' | 'CANCELAR'
   ) => {
     setLoadingId(reserva.id);
     setFeedback(null);
@@ -125,19 +122,13 @@ export default function ReservasLeadsSection({
       };
 
       if (!res.ok) {
-        if (
-          json.code === 'SALDO_PENDENTE_CHECKIN' ||
-          json.code === 'SALDO_PENDENTE_CHECKOUT'
-        ) {
-          setModalQuitacao({
-            modo: json.code === 'SALDO_PENDENTE_CHECKIN' ? 'CHECKIN' : 'CHECKOUT',
-            reserva: {
-              ...reserva,
-              saldoPendente:
-                typeof json.saldoPendente === 'number'
-                  ? json.saldoPendente
-                  : reserva.saldoPendente,
-            },
+        if (json.code === 'SALDO_PENDENTE_CHECKOUT') {
+          setReservaQuitacaoCheckout({
+            ...reserva,
+            saldoPendente:
+              typeof json.saldoPendente === 'number'
+                ? json.saldoPendente
+                : reserva.saldoPendente,
           });
           return;
         }
@@ -210,7 +201,7 @@ export default function ReservasLeadsSection({
                 Gestão de Reservas e Pedidos ({reservasFiltradas.length})
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Controle de reservas online e presenciais, troca de quarto, datas, check-in e check-out
+                Controle de reservas online e presenciais, Ficha do hóspede, troca de quarto, datas e estadias
               </p>
             </div>
 
@@ -270,6 +261,9 @@ export default function ReservasLeadsSection({
                   const permiteEditarReserva =
                     r.status !== StatusReserva.FINALIZADA &&
                     r.status !== StatusReserva.CANCELADA;
+                  const possuiFichaDisponivel =
+                    r.status === StatusReserva.EM_ANDAMENTO ||
+                    r.status === StatusReserva.FINALIZADA;
 
                   return (
                     <tr key={r.id} className="hover:bg-slate-50/50">
@@ -318,6 +312,20 @@ export default function ReservasLeadsSection({
                           <Loader2 className="w-4 h-4 animate-spin inline text-slate-400" />
                         ) : (
                           <div className="inline-flex items-center justify-end gap-1.5">
+                            {possuiFichaDisponivel && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setModalFicha({ reserva: r, modo: 'LEITURA' })
+                                }
+                                title="Visualizar Ficha de Cadastro do Hóspede"
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <FileCheck2 className="w-3.5 h-3.5" />
+                                Ficha
+                              </button>
+                            )}
+
                             {permiteEditarReserva && (
                               <button
                                 type="button"
@@ -334,17 +342,15 @@ export default function ReservasLeadsSection({
                               r.status === StatusReserva.CONFIRMADA_BALCAO) && (
                               <button
                                 type="button"
-                                onClick={() => handleCheckinReserva(r)}
+                                onClick={() =>
+                                  setModalFicha({ reserva: r, modo: 'CHECKIN' })
+                                }
                                 title={
                                   r.saldoPendente > 0
-                                    ? 'Confirmar recebimento do saldo restante e iniciar check-in'
-                                    : 'Realizar Check-in'
+                                    ? 'Preencher Ficha, quitar saldo restante e iniciar check-in'
+                                    : 'Preencher Ficha obrigatória e iniciar check-in'
                                 }
-                                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
-                                  r.saldoPendente > 0
-                                    ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80'
-                                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
-                                }`}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                               >
                                 {r.saldoPendente > 0 ? (
                                   <>
@@ -439,24 +445,43 @@ export default function ReservasLeadsSection({
           />
         )}
 
-        {modalQuitacao && (
-          <ModalQuitacaoCheckout
-            key={`${modalQuitacao.modo}-${modalQuitacao.reserva.id}`}
+        {modalFicha && (
+          <ModalCheckinFnrh
+            key={`ficha-${modalFicha.modo}-${modalFicha.reserva.id}`}
             slug={slug}
-            modo={modalQuitacao.modo}
+            modo={modalFicha.modo}
             corPrincipal={data.hotel.corPrincipal}
             corSecundaria={data.hotel.corSecundaria}
-            reserva={modalQuitacao.reserva}
-            onClose={() => setModalQuitacao(null)}
+            reserva={modalFicha.reserva}
+            capacidadeQuarto={obterCapacidadeQuarto(modalFicha.reserva.quartoId)}
+            onClose={() => setModalFicha(null)}
             onSuccess={() => {
-              const { codigoLocalizador, quartoNumero } = modalQuitacao.reserva;
-              const eraCheckin = modalQuitacao.modo === 'CHECKIN';
-              setModalQuitacao(null);
+              const { codigoLocalizador, quartoNumero } = modalFicha.reserva;
+              setModalFicha(null);
               setFeedback({
                 tipo: 'ok',
-                texto: eraCheckin
-                  ? `Pagamento recebido e check-in da reserva #${codigoLocalizador} (Quarto ${quartoNumero}) iniciado.`
-                  : `Saldo recebido e check-out da reserva #${codigoLocalizador} finalizado.`,
+                texto: `Ficha registrada e check-in da reserva #${codigoLocalizador} (Quarto ${quartoNumero}) iniciado.`,
+              });
+              router.refresh();
+            }}
+          />
+        )}
+
+        {reservaQuitacaoCheckout && (
+          <ModalQuitacaoCheckout
+            key={`checkout-${reservaQuitacaoCheckout.id}`}
+            slug={slug}
+            modo="CHECKOUT"
+            corPrincipal={data.hotel.corPrincipal}
+            corSecundaria={data.hotel.corSecundaria}
+            reserva={reservaQuitacaoCheckout}
+            onClose={() => setReservaQuitacaoCheckout(null)}
+            onSuccess={() => {
+              const codigo = reservaQuitacaoCheckout.codigoLocalizador;
+              setReservaQuitacaoCheckout(null);
+              setFeedback({
+                tipo: 'ok',
+                texto: `Saldo recebido e check-out da reserva #${codigo} finalizado.`,
               });
               router.refresh();
             }}
