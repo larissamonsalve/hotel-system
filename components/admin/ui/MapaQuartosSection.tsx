@@ -26,10 +26,9 @@ import {
 } from 'lucide-react';
 import { DashboardOverviewData } from '@/services/admin-dashboard.service';
 import ModalAlterarDatasReserva from './ModalAlterarDatasReserva';
-import ModalQuitacaoCheckout, {
-  ModoQuitacaoReserva,
-} from './ModalQuitacaoCheckout';
+import ModalQuitacaoCheckout from './ModalQuitacaoCheckout';
 import ModalNovaReservaBalcao from './ModalNovaReservaBalcao';
+import ModalCheckinFnrh from './ModalCheckinFnrh';
 
 interface MapaQuartosSectionProps {
   slug: string;
@@ -184,10 +183,12 @@ export default function MapaQuartosSection({
   const [reservaEditandoDatas, setReservaEditandoDatas] = useState<
     DashboardOverviewData['reservas'][number] | null
   >(null);
-  const [modalQuitacao, setModalQuitacao] = useState<{
-    reserva: DashboardOverviewData['reservas'][number];
-    modo: ModoQuitacaoReserva;
-  } | null>(null);
+  const [reservaCheckinFicha, setReservaCheckinFicha] = useState<
+    DashboardOverviewData['reservas'][number] | null
+  >(null);
+  const [reservaQuitacaoCheckout, setReservaQuitacaoCheckout] = useState<
+    DashboardOverviewData['reservas'][number] | null
+  >(null);
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{
@@ -205,6 +206,10 @@ export default function MapaQuartosSection({
   const [erroQuartoForm, setErroQuartoForm] = useState<string | null>(null);
 
   const [buscaVoucher, setBuscaVoucher] = useState('');
+
+  const obterCapacidadeQuarto = (quartoId: string): number => {
+    return data.quartos.find((q) => q.id === quartoId)?.capacidade || 2;
+  };
 
   const quartosEnriquecidos = useMemo(() => {
     const ordenados = [...data.quartos].sort((a, b) =>
@@ -362,12 +367,8 @@ export default function MapaQuartosSection({
   const solicitarEntradaEstadia = (
     reserva: DashboardOverviewData['reservas'][number]
   ) => {
-    if (reserva.saldoPendente > 0) {
-      setModalAtivo(null);
-      setModalQuitacao({ reserva, modo: 'CHECKIN' });
-      return;
-    }
-    void handleAcaoReservaRapida(reserva, 'INICIAR_CHECKIN');
+    setModalAtivo(null);
+    setReservaCheckinFicha(reserva);
   };
 
   const solicitarSaidaEstadia = (
@@ -375,15 +376,14 @@ export default function MapaQuartosSection({
   ) => {
     if (reserva.saldoPendente > 0) {
       setModalAtivo(null);
-      setModalQuitacao({ reserva, modo: 'CHECKOUT' });
+      setReservaQuitacaoCheckout(reserva);
       return;
     }
-    void handleAcaoReservaRapida(reserva, 'FINALIZAR_ESTADIA');
+    void handleCheckoutQuitadoRapido(reserva);
   };
 
-  const handleAcaoReservaRapida = async (
-    reserva: DashboardOverviewData['reservas'][number],
-    acao: 'INICIAR_CHECKIN' | 'FINALIZAR_ESTADIA'
+  const handleCheckoutQuitadoRapido = async (
+    reserva: DashboardOverviewData['reservas'][number]
   ) => {
     setBusyId(reserva.id);
     setFeedback(null);
@@ -392,7 +392,10 @@ export default function MapaQuartosSection({
       const res = await fetch(`/api/admin/${encodeURIComponent(slug)}/reservas`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reservaId: reserva.id, acao }),
+        body: JSON.stringify({
+          reservaId: reserva.id,
+          acao: 'FINALIZAR_ESTADIA',
+        }),
       });
 
       const json = (await res.json().catch(() => ({}))) as {
@@ -402,20 +405,14 @@ export default function MapaQuartosSection({
       };
 
       if (!res.ok) {
-        if (
-          json.code === 'SALDO_PENDENTE_CHECKIN' ||
-          json.code === 'SALDO_PENDENTE_CHECKOUT'
-        ) {
+        if (json.code === 'SALDO_PENDENTE_CHECKOUT') {
           setModalAtivo(null);
-          setModalQuitacao({
-            modo: json.code === 'SALDO_PENDENTE_CHECKIN' ? 'CHECKIN' : 'CHECKOUT',
-            reserva: {
-              ...reserva,
-              saldoPendente:
-                typeof json.saldoPendente === 'number'
-                  ? json.saldoPendente
-                  : reserva.saldoPendente,
-            },
+          setReservaQuitacaoCheckout({
+            ...reserva,
+            saldoPendente:
+              typeof json.saldoPendente === 'number'
+                ? json.saldoPendente
+                : reserva.saldoPendente,
           });
           return;
         }
@@ -429,10 +426,7 @@ export default function MapaQuartosSection({
 
       setFeedback({
         tipo: 'ok',
-        texto:
-          acao === 'INICIAR_CHECKIN'
-            ? 'Check-in realizado e quarto atualizado para ocupado.'
-            : 'Check-out concluído e quarto liberado.',
+        texto: 'Check-out concluído e quarto liberado.',
       });
       setModalAtivo(null);
       router.refresh();
@@ -1163,14 +1157,8 @@ export default function MapaQuartosSection({
                       onClick={() => solicitarEntradaEstadia(r)}
                       className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
                     >
-                      {busyId === r.id ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : possuiRestante ? (
-                        <Wallet className="w-3.5 h-3.5" />
-                      ) : (
-                        <LogIn className="w-3.5 h-3.5" />
-                      )}
-                      {possuiRestante ? 'Quitar & Check-in' : 'Check-in'}
+                      <LogIn className="w-3.5 h-3.5" />
+                      Preencher Ficha & Check-in
                     </button>
                   </div>
                 );
@@ -1454,24 +1442,43 @@ export default function MapaQuartosSection({
         />
       )}
 
-      {modalQuitacao && (
-        <ModalQuitacaoCheckout
-          key={`${modalQuitacao.modo}-${modalQuitacao.reserva.id}`}
+      {reservaCheckinFicha && (
+        <ModalCheckinFnrh
+          key={`ficha-mapa-${reservaCheckinFicha.id}`}
           slug={slug}
-          modo={modalQuitacao.modo}
+          modo="CHECKIN"
           corPrincipal={corPrimaria}
           corSecundaria={corSecundaria}
-          reserva={modalQuitacao.reserva}
-          onClose={() => setModalQuitacao(null)}
+          reserva={reservaCheckinFicha}
+          capacidadeQuarto={obterCapacidadeQuarto(reservaCheckinFicha.quartoId)}
+          onClose={() => setReservaCheckinFicha(null)}
           onSuccess={() => {
-            const numeroQuarto = modalQuitacao.reserva.quartoNumero;
-            const eraCheckin = modalQuitacao.modo === 'CHECKIN';
-            setModalQuitacao(null);
+            const numeroQuarto = reservaCheckinFicha.quartoNumero;
+            setReservaCheckinFicha(null);
             setFeedback({
               tipo: 'ok',
-              texto: eraCheckin
-                ? `Pagamento recebido e check-in do quarto ${numeroQuarto} iniciado.`
-                : `Pagamento recebido e saída do quarto ${numeroQuarto} concluída.`,
+              texto: `Ficha registrada e check-in do quarto ${numeroQuarto} iniciado.`,
+            });
+            router.refresh();
+          }}
+        />
+      )}
+
+      {reservaQuitacaoCheckout && (
+        <ModalQuitacaoCheckout
+          key={`checkout-mapa-${reservaQuitacaoCheckout.id}`}
+          slug={slug}
+          modo="CHECKOUT"
+          corPrincipal={corPrimaria}
+          corSecundaria={corSecundaria}
+          reserva={reservaQuitacaoCheckout}
+          onClose={() => setReservaQuitacaoCheckout(null)}
+          onSuccess={() => {
+            const numeroQuarto = reservaQuitacaoCheckout.quartoNumero;
+            setReservaQuitacaoCheckout(null);
+            setFeedback({
+              tipo: 'ok',
+              texto: `Pagamento recebido e saída do quarto ${numeroQuarto} concluída.`,
             });
             router.refresh();
           }}

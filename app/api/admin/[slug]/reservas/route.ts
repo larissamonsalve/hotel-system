@@ -19,6 +19,8 @@ interface RouteContext {
 }
 
 const HOTEL_TIMEZONE = 'America/Manaus';
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const NO_STORE_HEADERS = {
   'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
@@ -60,6 +62,28 @@ function calcularDiariasUTC(checkInKey: string, checkOutKey: string): number {
   const inicio = new Date(`${checkInKey}T00:00:00.000Z`);
   const fim = new Date(`${checkOutKey}T00:00:00.000Z`);
   return Math.round((fim.getTime() - inicio.getTime()) / (1000 * 60 * 60 * 24));
+}
+
+function normalizarDocumento(
+  tipo: 'CPF' | 'RG' | 'PASSAPORTE' | 'CERTIDAO_NASCIMENTO',
+  documento: string
+): string {
+  if (tipo === 'CPF') return documento.replace(/\D/g, '');
+  if (tipo === 'PASSAPORTE') {
+    return documento.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  }
+  return documento.replace(/[^A-Za-z0-9./-]/g, '').toUpperCase();
+}
+
+function mascararDocumentoTitular(
+  tipo: 'CPF' | 'RG' | 'PASSAPORTE' | 'CERTIDAO_NASCIMENTO',
+  documentoLimpo: string
+): string {
+  if (tipo === 'CPF' && documentoLimpo.length === 11) {
+    return `***.${documentoLimpo.slice(3, 6)}.${documentoLimpo.slice(6, 9)}-**`;
+  }
+  if (documentoLimpo.length <= 4) return '****';
+  return `${documentoLimpo.slice(0, 2)}****${documentoLimpo.slice(-2)}`;
 }
 
 function isSameOrigin(request: Request): boolean {
@@ -105,6 +129,114 @@ async function validarColaboradorAtivo(
     select: { id: true },
   });
   return Boolean(funcionario);
+}
+
+export async function GET(request: Request, context: RouteContext) {
+  try {
+    const ip =
+      request.headers.get('x-forwarded-for')?.split(',')[0].trim() || '127.0.0.1';
+    if (!checkRateLimit(`admin-reservas-get:${ip}`, 40, 60000)) {
+      return NextResponse.json(
+        { error: 'Muitas solicitações. Aguarde instantes.' },
+        { status: 429, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const { slug } = await context.params;
+    const session = await getServerAdminSession(slug);
+    if (!session) {
+      return NextResponse.json(
+        { error: 'Não autorizado.' },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const colaboradorAtivo = await validarColaboradorAtivo(
+      session.sub,
+      session.hotelId
+    );
+    if (!colaboradorAtivo) {
+      return NextResponse.json(
+        { error: 'Sessão revogada ou colaborador inativo.' },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const { searchParams } = new URL(request.url);
+    const reservaId = searchParams.get('reservaId')?.trim() || '';
+
+    if (!UUID_REGEX.test(reservaId)) {
+      return NextResponse.json(
+        { error: 'Identificador de reserva inválido.' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const reserva = await prisma.reserva.findFirst({
+      where: {
+        id: reservaId,
+        hotelId: session.hotelId,
+      },
+      select: {
+        id: true,
+        codigoLocalizador: true,
+        motivoViagem: true,
+        meioTransporte: true,
+        checkInPrevisto: true,
+        checkOutPrevisto: true,
+        checkInReal: true,
+        checkOutReal: true,
+        hospedesFnrh: {
+          orderBy: [{ isTitular: 'desc' }, { criadoEm: 'asc' }],
+          select: {
+            id: true,
+            isTitular: true,
+            nomeCompleto: true,
+            tipoDocumento: true,
+            documento: true,
+            dataNascimento: true,
+            nacionalidade: true,
+            vinculoResponsavel: true,
+            autorizacaoConferida: true,
+            telefone: true,
+            email: true,
+            cep: true,
+            endereco: true,
+            cidade: true,
+            estado: true,
+            pais: true,
+          },
+        },
+      },
+    });
+
+    if (!reserva) {
+      return NextResponse.json(
+        { error: 'Reserva não encontrada.' },
+        { status: 404, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    return NextResponse.json(
+      {
+        motivoViagem: reserva.motivoViagem,
+        meioTransporte: reserva.meioTransporte,
+        checkInRealISO: reserva.checkInReal?.toISOString() ?? null,
+        checkOutRealISO: reserva.checkOutReal?.toISOString() ?? null,
+        hospedes: reserva.hospedesFnrh.map((h) => ({
+          ...h,
+          dataNascimento: h.dataNascimento.toISOString().slice(0, 10),
+        })),
+      },
+      { status: 200, headers: NO_STORE_HEADERS }
+    );
+  } catch (error) {
+    console.error('[GET /api/admin/[slug]/reservas] Erro:', error);
+    return NextResponse.json(
+      { error: 'Erro ao consultar a Ficha da reserva.' },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
+  }
 }
 
 export async function POST(request: Request, context: RouteContext) {
@@ -393,7 +525,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       return NextResponse.json(
         {
           error: issue?.message || 'Dados inválidos.',
-          field: issue?.path?.[0] ? String(issue.path[0]) : undefined,
+          field: issue?.path?.join('.') || undefined,
         },
         { status: 400, headers: NO_STORE_HEADERS }
       );
@@ -404,6 +536,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       acao,
       metodoSaldo,
       confirmarQuitacaoSaldo,
+      fnrh,
       novoQuartoId,
       checkIn,
       checkOut,
@@ -825,6 +958,16 @@ export async function PATCH(request: Request, context: RouteContext) {
       }
 
       if (acao === 'INICIAR_CHECKIN') {
+        if (!fnrh) {
+          return {
+            ok: false as const,
+            statusHttp: 400,
+            code: 'FICHA_OBRIGATORIA',
+            error:
+              'O registro completo da Ficha (titular e acompanhantes) é obrigatório para concluir o check-in.',
+          };
+        }
+
         if (
           reserva.status !== StatusReserva.TAXA_RESERVA &&
           reserva.status !== StatusReserva.CONFIRMADA_BALCAO
@@ -841,6 +984,15 @@ export async function PATCH(request: Request, context: RouteContext) {
             ok: false as const,
             statusHttp: 409,
             error: `O quarto ${reserva.quarto.numero} está em manutenção. Libere a manutenção antes de realizar o check-in.`,
+          };
+        }
+
+        const totalOcupantesFicha = 1 + fnrh.acompanhantes.length;
+        if (totalOcupantesFicha > reserva.quarto.capacidade) {
+          return {
+            ok: false as const,
+            statusHttp: 400,
+            error: `A quantidade de hóspedes registrados (${totalOcupantesFicha}) excede a capacidade máxima do quarto ${reserva.quarto.numero} (${reserva.quarto.capacidade} pessoa(s)).`,
           };
         }
 
@@ -876,6 +1028,67 @@ export async function PATCH(request: Request, context: RouteContext) {
           };
         }
 
+        const docTitularLimpo = normalizarDocumento(
+          fnrh.titular.tipoDocumento,
+          fnrh.titular.documento
+        );
+        const cpfMascaradoTitular = mascararDocumentoTitular(
+          fnrh.titular.tipoDocumento,
+          docTitularLimpo
+        );
+
+        await tx.hospedeFnrh.deleteMany({
+          where: {
+            hotelId: session.hotelId,
+            reservaId: reserva.id,
+          },
+        });
+
+        const registrosFicha = [
+          {
+            hotelId: session.hotelId,
+            reservaId: reserva.id,
+            isTitular: true,
+            nomeCompleto: fnrh.titular.nomeCompleto,
+            tipoDocumento: fnrh.titular.tipoDocumento,
+            documento: docTitularLimpo,
+            dataNascimento: new Date(`${fnrh.titular.dataNascimento}T12:00:00.000Z`),
+            nacionalidade: fnrh.titular.nacionalidade,
+            vinculoResponsavel: fnrh.titular.vinculoResponsavel,
+            autorizacaoConferida: fnrh.titular.autorizacaoConferida,
+            telefone: fnrh.titular.telefone,
+            email: fnrh.titular.email,
+            cep: fnrh.titular.cep,
+            endereco: fnrh.titular.endereco,
+            cidade: fnrh.titular.cidade,
+            estado: fnrh.titular.estado,
+            pais: fnrh.titular.pais,
+          },
+          ...fnrh.acompanhantes.map((acomp) => ({
+            hotelId: session.hotelId,
+            reservaId: reserva.id,
+            isTitular: false,
+            nomeCompleto: acomp.nomeCompleto,
+            tipoDocumento: acomp.tipoDocumento,
+            documento: normalizarDocumento(acomp.tipoDocumento, acomp.documento),
+            dataNascimento: new Date(`${acomp.dataNascimento}T12:00:00.000Z`),
+            nacionalidade: acomp.nacionalidade,
+            vinculoResponsavel: acomp.vinculoResponsavel,
+            autorizacaoConferida: acomp.autorizacaoConferida,
+            telefone: acomp.telefone,
+            email: acomp.email,
+            cep: acomp.cep,
+            endereco: acomp.endereco,
+            cidade: acomp.cidade,
+            estado: acomp.estado,
+            pais: acomp.pais,
+          })),
+        ];
+
+        await tx.hospedeFnrh.createMany({
+          data: registrosFicha,
+        });
+
         const valorPagoFinal = Math.max(valorPagoNum, valorTotalNum);
 
         await tx.reserva.update({
@@ -883,6 +1096,9 @@ export async function PATCH(request: Request, context: RouteContext) {
           data: {
             status: StatusReserva.EM_ANDAMENTO,
             checkInReal: new Date(),
+            cpfMascarado: cpfMascaradoTitular,
+            motivoViagem: fnrh.motivoViagem,
+            meioTransporte: fnrh.meioTransporte,
             valorPago: valorPagoFinal,
             funcionarioId: session.sub,
           },

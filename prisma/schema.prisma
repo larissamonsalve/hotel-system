@@ -3,8 +3,8 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
   directUrl = env("DIRECT_URL")
 }
 
@@ -48,19 +48,53 @@ enum MetodoPagamento {
   DINHEIRO
 }
 
+enum TipoDocumentoFnrh {
+  CPF
+  RG
+  PASSAPORTE
+  CERTIDAO_NASCIMENTO
+}
+
+enum VinculoMenorFnrh {
+  ADULTO_SEM_VINCULO
+  PAI_MAE
+  RESPONSAVEL_LEGAL
+  AUTORIZACAO_PAIS
+  AUTORIZACAO_JUDICIAL
+}
+
+enum MotivoViagemFnrh {
+  LAZER
+  NEGOCIOS
+  EVENTOS
+  SAUDE
+  ESTUDOS
+  RELIGIAO
+  OUTROS
+}
+
+enum MeioTransporteFnrh {
+  AVIAO
+  AUTOMOVEL
+  ONIBUS
+  EMBARCACAO
+  MOTO
+  OUTROS
+}
+
 model Hotel {
-  id           String        @id @default(uuid())
-  slug         String        @unique
-  nome         String
-  cnpj         String        @unique
-  ativo        Boolean       @default(true)
-  telefone  String? 
-  endereco  String?
+  id       String  @id @default(uuid())
+  slug     String  @unique
+  nome     String
+  cnpj     String  @unique
+  ativo    Boolean @default(true)
+  telefone String?
+  endereco String?
 
   logoUrl              String?
-  corPrincipal         String        @default("#1B2A41") // Cor base (Azul escuro)
-  corSecundaria        String        @default("#8B1E32") // Cor de destaque (Vermelho)
-  politicaCancelamento String?       @default("Até 7 dias antes do check-in")
+  corPrincipal         String  @default("#1B2A41")
+  corSecundaria        String  @default("#8B1E32")
+  politicaCancelamento String? @default("Até 7 dias antes do check-in")
 
   criadoEm     DateTime      @default(now())
   funcionarios Funcionario[]
@@ -69,19 +103,20 @@ model Hotel {
   reservas     Reserva[]
   pagamentos   Pagamento[]
   consumos     Consumo[]
+  hospedesFnrh HospedeFnrh[]
 }
 
 model Funcionario {
-  id                  String      @id @default(uuid())
+  id                  String           @id @default(uuid())
   hotelId             String
-  hotel               Hotel       @relation(fields: [hotelId], references: [id])
+  hotel               Hotel            @relation(fields: [hotelId], references: [id])
   nome                String
   usuario             String
   email               String?
   senhaHash           String
   cargo               CargoFuncionario @default(RECEPCIONISTA)
-  ativo               Boolean     @default(true)
-  criadoEm            DateTime    @default(now())
+  ativo               Boolean          @default(true)
+  criadoEm            DateTime         @default(now())
   reservasGerenciadas Reserva[]
   pagamentosRecebidos Pagamento[]
   consumosRegistrados Consumo[]
@@ -123,38 +158,68 @@ model Quarto {
   valorDiaria Decimal      @db.Decimal(10, 2)
   status      StatusQuarto @default(DISPONIVEL)
 
-  descricao   String?
-  imagemUrl   String?
-  
-  reservas    Reserva[]
+  descricao String?
+  imagemUrl String?
+
+  reservas Reserva[]
 
   @@unique([hotelId, numero])
 }
 
 model Reserva {
-  id               String        @id @default(uuid())
-  hotelId          String
-  hotel            Hotel         @relation(fields: [hotelId], references: [id])
-  codigoLocalizador String?       @unique 
-  cpfMascarado      String?               
-  origem           OrigemReserva
-  status           StatusReserva @default(PENDENTE)
-  leadId           String
-  lead             Lead          @relation(fields: [leadId], references: [id])
-  quartoId         String
-  quarto           Quarto        @relation(fields: [quartoId], references: [id])
-  funcionarioId    String?
-  funcionario      Funcionario?  @relation(fields: [funcionarioId], references: [id])
-  checkInPrevisto  DateTime
-  checkOutPrevisto DateTime
-  checkInReal      DateTime?
-  checkOutReal     DateTime?
-  valorTotal       Decimal       @db.Decimal(10, 2)
-  valorPago        Decimal       @default(0.00) @db.Decimal(10, 2)
-  criadoEm         DateTime      @default(now())
-  atualizadoEm     DateTime      @updatedAt
-  pagamentos       Pagamento[]
-  consumos         Consumo[]
+  id                String              @id @default(uuid())
+  hotelId           String
+  hotel             Hotel               @relation(fields: [hotelId], references: [id])
+  codigoLocalizador String?             @unique
+  cpfMascarado      String?
+  origem            OrigemReserva
+  status            StatusReserva       @default(PENDENTE)
+  leadId            String
+  lead              Lead                @relation(fields: [leadId], references: [id])
+  quartoId          String
+  quarto            Quarto              @relation(fields: [quartoId], references: [id])
+  funcionarioId     String?
+  funcionario       Funcionario?        @relation(fields: [funcionarioId], references: [id])
+  checkInPrevisto   DateTime
+  checkOutPrevisto  DateTime
+  checkInReal       DateTime?
+  checkOutReal      DateTime?
+  motivoViagem      MotivoViagemFnrh?
+  meioTransporte    MeioTransporteFnrh?
+  valorTotal        Decimal             @db.Decimal(10, 2)
+  valorPago         Decimal             @default(0.00) @db.Decimal(10, 2)
+  criadoEm          DateTime            @default(now())
+  atualizadoEm      DateTime            @updatedAt
+  pagamentos        Pagamento[]
+  consumos          Consumo[]
+  hospedesFnrh      HospedeFnrh[]
+}
+
+model HospedeFnrh {
+  id                  String            @id @default(uuid())
+  hotelId             String
+  hotel               Hotel             @relation(fields: [hotelId], references: [id])
+  reservaId           String
+  reserva             Reserva           @relation(fields: [reservaId], references: [id], onDelete: Cascade)
+  isTitular           Boolean           @default(false)
+  nomeCompleto        String
+  tipoDocumento       TipoDocumentoFnrh @default(CPF)
+  documento           String
+  dataNascimento      DateTime
+  nacionalidade       String            @default("Brasileira")
+  vinculoResponsavel  VinculoMenorFnrh @default(ADULTO_SEM_VINCULO)
+  autorizacaoConferida Boolean          @default(false)
+  telefone            String
+  email               String?
+  cep                 String?
+  endereco            String
+  cidade              String
+  estado              String
+  pais                String            @default("Brasil")
+  criadoEm            DateTime          @default(now())
+
+  @@index([hotelId, reservaId])
+  @@index([hotelId, documento])
 }
 
 model Pagamento {
@@ -168,8 +233,8 @@ model Pagamento {
   valor         Decimal         @db.Decimal(10, 2)
   tipo          TipoPagamento
   metodo        MetodoPagamento
-  status        String          @default("PENDENTE") 
-  referenciaExt String?         @unique              
+  status        String          @default("PENDENTE")
+  referenciaExt String?         @unique
   criadoEm      DateTime        @default(now())
 }
 
