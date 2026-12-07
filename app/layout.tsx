@@ -6,7 +6,7 @@ const inter = Inter({ subsets: ['latin'] });
 
 export const metadata: Metadata = {
   title: 'Hotel System',
-  description: 'Plataforma de Gestão Hoteleira Multi-Tenant',
+  description: 'Plataforma de Gestão Hoteleira',
 };
 
 export default function RootLayout({

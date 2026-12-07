@@ -1,10 +1,10 @@
 # Hotel System — Plataforma de Gestão Hoteleira Multi-Tenant
 
-Aplicação web full-stack desenvolvida em arquitetura **SaaS (Software as a Service) Multi-Tenant** com suporte **White-Label**. O sistema permite que múltiplos hotéis gerenciem suas operações e identidades visuais de forma independente compartilhando a mesma infraestrutura, reduzindo custos operacionais e centralizando a manutenção.
+Aplicação web full-stack desenvolvida em arquitetura **SaaS (Software as a Service) Multi-Tenant** com suporte **White-Label**. O sistema permite que múltiplos hotéis operem de forma independente — cada um com sua própria identidade visual, catálogo de acomodações e gestão interna — compartilhando a mesma infraestrutura, reduzindo custos operacionais e centralizando a manutenção.
 
-A plataforma abrange desde a captação de hóspedes, atendimento contextualizado e reservas online com pagamento de sinal (30%) e emissão automática de voucher em PDF, até o controle completo de recepção (check-in, check-out, walk-in), política de cancelamento (CDC) e auditoria financeira por estabelecimento.
+A plataforma cobre todo o ciclo da hospedagem: captação de hóspedes, verificação de identidade via **código OTP por e-mail**, reservas online com pagamento da **taxa de reserva (30%) via Pix ou Cartão de Crédito** (Mercado Pago) e emissão automática de **voucher em PDF**, até a operação completa da recepção — reservas presenciais (*walk-in*), **Ficha de Cadastro do Hóspede** no check-in, quitação de saldo no check-out, gestão de quartos, política de cancelamento (CDC) e relatórios financeiros de caixa e desempenho por estabelecimento.
 
-Projetado com foco rigoroso em segurança (*Zero Trust*), isolamento lógico de dados, rastreabilidade e automação de CI/CD.
+Projetado com foco em segurança em camadas, isolamento lógico de dados, controle de acesso por perfil (RBAC), prevenção de *overbooking*, **testes automatizados** das regras de negócio e deploy contínuo.
 
 ---
 
@@ -15,11 +15,10 @@ Projetado com foco rigoroso em segurança (*Zero Trust*), isolamento lógico de 
 3. [Segurança e Proteção de Dados](#3-segurança-e-proteção-de-dados)
 4. [Perfis de Acesso e Regras de Negócio](#4-perfis-de-acesso-e-regras-de-negócio)
 5. [Tecnologias Utilizadas](#5-tecnologias-utilizadas)
-6. [Status do Projeto e Deploy](#6-status-do-projeto-e-deploy)
-7. [Pré-requisitos e Instalação](#7-pré-requisitos-e-instalação)
-8. [Testes e Qualidade de Código](#8-testes-e-qualidade-de-código)
-9. [Integração e Entrega Contínua (CI/CD)](#9-integração-e-entrega-contínua-cicd)
-10. [Documentação da API](#10-documentação-da-api)
+6. [Pré-requisitos e Instalação](#7-pré-requisitos-e-instalação)
+7. [Testes e Qualidade de Código](#8-testes-e-qualidade-de-código)
+8. [Integração e Entrega Contínua (CI/CD)](#9-integração-e-entrega-contínua-cicd)
+9. [Documentação da API](#10-documentação-da-api)
 
 ---
 
@@ -27,56 +26,78 @@ Projetado com foco rigoroso em segurança (*Zero Trust*), isolamento lógico de 
 
 A aplicação está publicada na **Vercel** integrada ao **Supabase (PostgreSQL)**:
 
-- **Tenant de Demonstração (Serpa Hotel):** [https://hotel-system-eosin-nine.vercel.app/h/hotel-serpa](https://hotel-system-eosin-nine.vercel.app/h/hotel-serpa)
+- **Demonstração (Serpa Hotel):** [https://hotel-system-eosin-nine.vercel.app/h/hotel-serpa](https://hotel-system-eosin-nine.vercel.app/h/hotel-serpa)
+- **Área do Admin:** [https://hotel-system-eosin-nine.vercel.app/admin/hotel-serpa/login](https://hotel-system-eosin-nine.vercel.app/admin/hotel-serpa/login)
+
+- Login: larissa
+- Senha: admin123
+
+## 1.1. Capturas de Tela
+
+### Vitrine de Acomodações
+![Seção de Acomodações](docs/images/acomodacoes.png)
+
+### Confirmação de Reserva
+![Confirmação de Reserva](docs/images/confirmacao-reserva.png)
+
+### Dashboard Administrativo
+![Dashboard do Admin](docs/images/dashboard-admin.png)
+
+### Mapa de Quartos - Administrativo
+![Mapa de Quartos](docs/images/mapa-quartos.png)
 
 ---
 
 ## 2. Arquitetura e Padrões de Projeto
 
-O ecossistema foi construído visando alta escalabilidade e manutenção facilitada, adotando padrões modernos de engenharia de software:
+O ecossistema foi construído visando escalabilidade, previsibilidade financeira e manutenção facilitada, adotando padrões consolidados de engenharia de software:
 
-- **Isolamento Multi-Tenant Lógico (Shared Database):** Todos os hotéis compartilham o mesmo cluster PostgreSQL, porém os registros são rigidamente isolados em todas as consultas pela chave estrangeira `hotelId` e pelo identificador único `slug`.
+- **Isolamento Multi-Tenant Lógico (Shared Database):** Todos os hotéis compartilham o mesmo cluster PostgreSQL, com isolamento rigoroso em todas as consultas e sessões pela chave estrangeira `hotelId` e pelo identificador único `slug`.
 - **Motor White-Label Dinâmico:** Cada estabelecimento possui identidade visual própria carregada sob demanda via Server Components (`corPrincipal`, `corSecundaria`, `logoUrl`, `politicaCancelamento` e canais de atendimento), sem valores fixos (*hardcoded*) na interface.
-- **Stateless Funnel (Funil sem Estado):** O fluxo de reserva (`Escolha do Quarto → Captação do Lead → Validação OTP`) utiliza parâmetros de URL (`URLSearchParams`) para trafegar as escolhas do hóspede de forma transitória, impedindo a criação de "Reservas Fantasmas" no banco caso o carrinho seja abandonado. A reserva só é persistida após a validação de identidade.
-- **Component Composition (SRP):** O frontend em React separa estritamente a orquestração de estado e regras de negócio (*Smart Components*) da camada de apresentação (*UI Components*), respeitando o *Single Responsibility Principle*.
-- **Middleware de Roteamento (Edge):** Interceptação de requisições por sub-rotas dinâmicas (ex.: `/h/hotel-serpa`), validando o contexto do tenant e injetando cabeçalhos HTTP seguros (`x-tenant-slug`) para consumo interno pelas rotas de API.
-- **Unit of Work & Singleton ORM:** Uso de instância compartilhada do Prisma Client (prevenindo exaustão de conexões em ambiente *serverless*) e transações atômicas (`$transaction`) para garantir integridade em operações críticas.
+- **Camada de Serviços (Service Layer):** Regras de negócio complexas — como cálculo de taxas, integração com gateway, geração de voucher PDF e consolidação de métricas do painel — são isoladas em serviços dedicados (`PaymentService`, `AdminDashboardService`), mantendo as rotas de API enxutas.
+- **Funil de Reserva sem Estado (Stateless Funnel):** O fluxo público (`Escolha do Quarto → Captação do Lead → Validação OTP → Pagamento da Taxa de 30%`) trafega as seleções via `URLSearchParams` até a verificação de identidade, evitando o acúmulo de reservas fantasmas em caso de abandono.
+- **Prevenção de Overbooking e Concorrência:** Operações críticas de criação, reagendamento e check-in utilizam transações atômicas (`$transaction`) combinadas com travas transacionais do PostgreSQL (`pg_advisory_xact_lock`) por quarto, impedindo reservas simultâneas para o mesmo período.
+- **Processamento Idempotente de Webhooks:** Notificações repetidas do Mercado Pago são tratadas de forma idempotente em transação atômica, garantindo que uma reserva confirmada nunca seja atualizada nem tenha e-mail/voucher disparado em duplicidade.
+- **Component Composition (SRP) & Singleton ORM:** O frontend separa a orquestração de estado da camada visual (*UI Components*), enquanto o backend utiliza uma instância única do Prisma Client para evitar exaustão de conexões em ambiente *serverless*.
+- **Middleware de Roteamento (Edge):** Interceptação de sub-rotas dinâmicas (ex.: `/h/hotel-serpa`), validando o contexto do estabelecimento e injetando o cabeçalho `x-tenant-slug` para consumo pelas APIs.
 
 ---
 
 ## 3. Segurança e Proteção de Dados
 
-A plataforma adota a filosofia *Zero Trust*, protegendo tanto a aplicação quanto a infraestrutura:
+A plataforma implementa controles de segurança em camadas para proteger dados de hóspedes, transações financeiras e operações administrativas:
 
-- **Next.js Security Headers:** Injeção nativa de cabeçalhos restritivos (HSTS, `X-Content-Type-Options`, `X-Frame-Options` e `X-XSS-Protection`), mitigando ataques de *Clickjacking* e injeção de conteúdo.
-- **Prevenção contra Mass Assignment:** Validação com **Zod** no modo `.strict()` na camada de DTOs, impedindo que payloads adulterados sobrescrevam colunas sensíveis ou restritas no banco de dados.
-- **Prevenção contra SQLi e XSS:** O Prisma ORM realiza *parameterized queries* nativas contra SQL Injection, enquanto expressões regulares nos schemas do Zod sanitizam entradas no cliente e no servidor.
-- **Rate Limiting (DoS Protection):** Controle de tráfego por IP nas rotas públicas (como captação de leads e disparo de códigos), mitigando força bruta e sobrecarga do banco.
-- **Information Disclosure Prevention:** Tratamento centralizado de exceções (`try/catch`), garantindo que *stack traces* e metadados internos jamais vazem em respostas HTTP `500`.
+- **Verificação de Identidade (OTP Seguro):** Códigos de 6 dígitos são gerados criptograficamente (`crypto.randomInt`), armazenados exclusivamente como hash `bcrypt`, possuem expiração de 5 minutos, uso único e bloqueio automático após 5 tentativas incorretas.
+- **Autenticação Administrativa (JWT) e RBAC:** Sessões do painel utilizam JWT assinado com HMAC-SHA256 armazenado em cookie `HttpOnly` e `SameSite=Lax`, vinculado ao `slug` do hotel. As rotas validam o status ativo do colaborador no banco e aplicam controle de acesso por cargo (`ADMIN` vs. `RECEPCIONISTA`).
+- **Verificação Criptográfica de Webhooks:** Todas as notificações de pagamento do Mercado Pago têm sua assinatura **HMAC-SHA256** validada com comparação em tempo constante (`crypto.timingSafeEqual`), mitigando falsificação de eventos e *timing attacks*.
+- **Prevenção contra Mass Assignment, SQLi e XSS:** Payloads são validados via **Zod** (incluindo modo `.strict()` nos DTOs de pagamento) para barrar campos inesperados; o Prisma ORM utiliza *parameterized queries* nativas contra SQL Injection.
+- **Rate Limiting e Proteção de Origem:** Controle de requisições por IP nas rotas públicas e administrativas críticas (OTP, pagamentos e operações de reserva), além de validação de mesma origem (`Origin`/`Host`) em produção e cabeçalhos `Cache-Control: no-store` em dados sensíveis.
+- **Next.js Security Headers & Privacidade (LGPD):** Aplicação de cabeçalhos restritivos (HSTS, `X-Content-Type-Options`, `X-Frame-Options`), mascaramento de documentos sensíveis (`cpfMascarado`) nas exibições e tratamento centralizado de exceções para impedir o vazamento de *stack traces* em erros HTTP `500`.
 
 ---
 
 ## 4. Perfis de Acesso e Regras de Negócio
 
-O sistema é dividido em três camadas de atuação encapsuladas por Tenant:
+O sistema é dividido em três camadas de atuação encapsuladas por Tenant (`hotelId` e `slug`):
 
 ### 4.1. Hóspede / Lead (Camada Pública)
-Focado em um funil de conversão autônomo e responsivo (`Landing Page → Checkout Lead → OTP → Pagamento → Voucher`):
-- **Simulação Transparente:** Cálculo em tempo real das diárias, destacando o sinal obrigatório de **30% como taxa de reserva** e os 70% restantes para o check-in.
-- **Atendimento Contextual (WhatsApp Multi-Tenant):** Canal direto com a recepção do hotel ativo tanto na vitrine quanto no checkout, com mensagens pré-preenchidas de acordo com a acomodação selecionada (ocultado automaticamente caso o tenant não utilize o canal).
-- **Validação de Identidade (OTP):** Verificação via código numérico de 6 dígitos enviado por e-mail, com tempo de expiração curto, armazenamento em hash e limite de tentativas.
-- **Pagamento e Voucher:** Consolidação exclusiva via Webhook autenticado, seguida da emissão automática do comprovante de reserva em PDF.
+Focado em um funil de conversão autônomo e responsivo (`Landing Page → Cadastro → Validação OTP → Pagamento → Voucher`):
+- **Simulação Transparente:** Cálculo em tempo real das diárias, destacando a **taxa de reserva obrigatória de 30%** para confirmação online e os 70% restantes a serem quitados na recepção.
+- **Atendimento Contextual (WhatsApp Multi-Tenant):** Canal direto com a recepção do hotel ativo tanto na vitrine quanto no checkout, com mensagens pré-preenchidas de acordo com a acomodação selecionada (ocultado automaticamente caso o estabelecimento não utilize o canal).
+- **Validação de Identidade (OTP):** Verificação via código numérico de 6 dígitos enviado por e-mail, armazenado exclusivamente como hash `bcrypt`, com expiração de 5 minutos, uso único e bloqueio após 5 tentativas incorretas. Tentativas de pagamento sem e-mail verificado são bloqueadas no servidor (`403`).
+- **Pagamento e Voucher:** Cobrança da taxa de reserva (30%) via **Pix ou Cartão de Crédito** (Mercado Pago), com confirmação idempotente via Webhook autenticado (HMAC-SHA256) e emissão automática do comprovante de reserva em PDF enviado por e-mail.
 
 ### 4.2. Recepcionista (Camada Restrita — Operacional)
-- **Rastreabilidade Contínua:** Toda alteração de reserva ou lançamento financeiro vincula o `funcionarioId` responsável pela operação.
-- **Check-in e Liquidação de Saldo:** Transição do status da reserva para `EM_ANDAMENTO` mediante conferência e quitação presencial do saldo de **70%**.
-- **Walk-in (Balcão):** Criação imediata de hospedagem presencial com bloqueio instantâneo de disponibilidade (prevenção contra *overbooking*).
-- **Consumos e Check-out:** Registro de itens extras na conta da acomodação e fechamento contábil da estadia.
+- **Rastreabilidade Contínua:** Toda criação, edição de reserva ou lançamento financeiro vincula o `funcionarioId` responsável pela operação.
+- **Check-in com Ficha Obrigatória:** Transição da reserva para `EM_ANDAMENTO` mediante preenchimento da **Ficha de Cadastro do Hóspede** (titular e acompanhantes, respeitando a capacidade máxima do quarto) e quitação do saldo restante na recepção.
+- **Walk-in (Balcão) e Reagendamento:** Criação de reservas presenciais, alteração de datas e transferência de quartos com travas transacionais contra *overbooking*.
+- **Gestão de Hóspedes e Quartos:** Consulta ao histórico de hóspedes, visualização das fichas preenchidas e atualização do status operacional das acomodações (`DISPONIVEL`, `OCUPADO`, `MANUTENCAO`), sem permissão para alterar tarifas ou cadastrar novos quartos.
+- **Check-out com Bloqueio Financeiro:** Impede a finalização da estadia enquanto houver saldo pendente (`409`); após a quitação, registra o pagamento restante e libera automaticamente o quarto conforme a agenda do dia.
 
 ### 4.3. Administrador / Gerente (Camada Restrita — Estratégica)
-- **Gestão do Estabelecimento:** Administração de acomodações, tarifas, quadro de funcionários e parâmetros White-Label do hotel.
-- **Auditoria de Funil:** Acompanhamento da taxa de conversão (Leads captados vs. Abandonos vs. Reservas confirmadas).
-- **Conciliação Financeira:** Segregação clara entre Receita Digital (sinais online) e Receita Presencial (balcão e consumos).
+- **Gestão do Estabelecimento:** Acesso exclusivo para cadastro e edição de acomodações e tarifas, gestão do quadro de funcionários (`ADMIN` e `RECEPCIONISTA`), política de cancelamento e personalização White-Label (logo, cores e dados do hotel).
+- **Relatórios & Caixa:** Visão financeira completa separando **Recebimentos Online** (Taxas de Reserva de 30%) e **Recebimentos na Recepção** (diárias de balcão, saldos de 70% e consumos extras), previsão de saldo a receber nos próximos check-ins, conferência por **Forma de Pagamento** (Pix, Cartão de Crédito, Cartão de Débito e Dinheiro) e extrato filtrável por origem.
+- **Indicadores e Desempenho de Reservas:** Acompanhamento da taxa de ocupação (semana, mês e trimestre), **diária média vendida**, **permanência média** e evolução de ponta a ponta das solicitações até as reservas confirmadas.
 
 ---
 
@@ -90,46 +111,46 @@ Focado em um funil de conversão autônomo e responsivo (`Landing Page → Check
 
 ---
 
-## 6. Status do Projeto e Deploy
-
-O projeto opera em fluxo de entrega contínua com banco em nuvem no **Supabase** e hospedagem na **Vercel**:
-
-- ✅ **Fase 1 (Concluída):** Infraestrutura, Modelagem Multi-Tenant no Prisma, Landing Page e Checkout White-Label, Captação de Leads com validação Zod (Client/Server) e Integração Contextual com WhatsApp.
-- ⏳ **Fase 2 (Em andamento):** Verificação de Identidade por E-mail (Geração, envio e validação de código OTP).
-- 📅 **Fase 3 (Planejada):** Integração de Pagamentos (Pix/Cartão via Webhook) e Emissão de Voucher em PDF.
-- 📅 **Fase 4 (Planejada):** Painel Operacional de Recepção e Dashboard Gerencial.
-
----
-
-## 7. Pré-requisitos e Instalação
+## 6. Pré-requisitos e Instalação
 
 - [Node.js](https://nodejs.org/) (v20 ou superior)
-- [Docker](https://www.docker.com/) com Docker Compose
 - [Git](https://git-scm.com/)
+- [Docker](https://www.docker.com/) com Docker Compose *(opcional, caso utilize PostgreSQL local em vez do Supabase)*
+- Conta no **Mercado Pago** (credenciais de Sandbox ou Produção)
+- Servidor **SMTP** (ex.: Gmail com Senha de App ou Resend/Brevo) para envio de códigos OTP e vouchers em PDF
 
-### 7.1. Variáveis de Ambiente (`.env`)
-Crie um arquivo `.env` na raiz do projeto (**nunca versione este arquivo no Git**):
+### 6.1. Variáveis de Ambiente (`.env`)
+
+Crie um arquivo `.env` na raiz do projeto.
 
 ```env
-# Banco de Dados Local (Docker)
-# Em produção (Supabase), use a porta 6543 (Pooler) na DATABASE_URL e a porta 5432 na DIRECT_URL
+# URL Base da Aplicação
+NEXT_PUBLIC_APP_URL="http://localhost:3000"
+
+# Banco de Dados (PostgreSQL / Supabase)
+# Local (Docker): utilize a porta 5432 em ambas as variáveis
+# Produção (Supabase): utilize a porta 6543 na DATABASE_URL e a porta 5432 na DIRECT_URL
 DATABASE_URL="postgresql://postgres:senha_secreta@localhost:5432/hotel_system?schema=public"
 DIRECT_URL="postgresql://postgres:senha_secreta@localhost:5432/hotel_system?schema=public"
 
-# Segurança
-JWT_SECRET="chave_secreta_super_segura"
+# Segurança e Sessões (JWT)
+ADMIN_JWT_SECRET="chave_secreta_admin_super_segura_minimo_32_caracteres"
 
-# Integrações de Pagamento e E-mail (Fases 2 e 3)
+# Integração Mercado Pago (Pix, Cartão de Crédito e Webhook HMAC)
 NEXT_PUBLIC_MERCADOPAGO_PUBLIC_KEY=""
 MERCADOPAGO_ACCESS_TOKEN=""
 MERCADOPAGO_WEBHOOK_SECRET=""
+
+# Serviço de E-mail
+SMTP_USER="seu_email@gmail.com"
+SMTP_PASS="sua_senha_de_app"
 ```
 
-### 7.2. Executando Localmente (Desenvolvimento)
+### 6.2. Executando Localmente
 
 1. Clone o repositório e instale as dependências:
    ```bash
-   git clone [https://github.com/larissamonsalve/hotel-system.git](https://github.com/larissamonsalve/hotel-system.git)
+   git clone https://github.com/larissamonsalve/hotel-system.git
    cd hotel-system
    npm install
    ```
@@ -152,55 +173,52 @@ MERCADOPAGO_WEBHOOK_SECRET=""
    http://localhost:3000/h/hotel-serpa
    ```
 
-*(Nota: Com `output: 'standalone'` configurado no `next.config.ts`, a aplicação também está pronta para empacotamento enxuto em imagem Docker para ambientes on-premise).*
+---
+
+## 7. Testes e Qualidade de Código
+
+O projeto utiliza **Jest** (`next/jest`) em ambiente Node para testes automatizados focados em regras de negócio, segurança, validação de schemas **Zod** e isolamento **Multi-Tenant**, com *mocks* da camada de persistência (Prisma) e de integrações externas (Mercado Pago e envio de e-mails).
+
+> **Status atual da suíte:** `10` suítes de teste e `46` casos de teste passando (`npm test`).
+
+### 7.1 Cobertura das Regras de Negócio
+
+| Domínio | Cenários Validados |
+| :--- | :--- |
+| **Verificação de E-mail (OTP)** | Envio de código com armazenamento exclusivo em hash `bcrypt` e reset de tentativas; validação de OTP válido, incorreto, expirado, já utilizado, bloqueio ao atingir o limite de 5 tentativas e *rate limit* por IP. |
+| **Pagamentos & Checkout** | Bloqueio de tentativa de pagamento sem e-mail verificado (`403`) ou com sessão OTP expirada; validação de CPF/payload via Zod; bloqueio de conflito de datas (overbooking); cálculo seguro da taxa de reserva (30%). |
+| **Webhooks Mercado Pago** | Verificação de assinatura **HMAC-SHA256** (válida, adulterada, ausente e malformada); rejeição de notificações inválidas (`401`); atualização de status do pagamento e da reserva (`TAXA_RESERVA`, `REJEITADO`, `CANCELADA` em estorno); **idempotência** no processamento repetido sem duplicar atualizações nem e-mails/vouchers. |
+| **Operação Hoteleira (Recepção)** | Prevenção de overbooking em reservas de balcão; bloqueio de check-in sem Ficha de Cadastro preenchida; bloqueio de check-out com saldo pendente (`409`); quitação do saldo restante (70%) com liberação automática do quarto. |
+| **Autenticação, RBAC & Multi-Tenant** | Assinatura e validação de token JWT administrativo (rejeição de token expirado ou adulterado); isolamento de sessão por `slug` do hotel; controle de acesso por cargo (`ADMIN` vs. `RECEPCIONISTA`) e bloqueio de acesso a reservas ou quartos de outros estabelecimentos. |
+
+### 7.2 Comandos de Verificação
+
+- **Executar toda a suíte de testes:**
+  ```bash
+  npm test
+  ```
 
 ---
 
-## 8. Testes e Qualidade de Código
-
-O projeto utiliza **Jest** com suporte nativo ao ecossistema Next.js/TypeScript. Os testes unitários validam regras de negócio, schemas Zod e o isolamento Multi-Tenant por meio de *mocks* da camada de persistência.
-
-- **Executar suíte de testes:**
-  ```bash
-  npm run test
-  ```
-- **Executar análise estática (ESLint):**
-  ```bash
-  npm run lint
-  ```
-
----
-
-## 9. Integração e Entrega Contínua (CI/CD)
+## 8. Integração e Entrega Contínua (CI/CD)
 
 O repositório adota fluxo baseado em *Feature Branches* com validação automatizada antes de qualquer integração na branch `main`:
 
-- **GitHub Actions (Quality Gate):** Cada *Pull Request* dispara a checagem de lint, tipagem estrita do TypeScript, suíte de testes Jest e validação de build do Next.js/Prisma. Falhas em qualquer etapa bloqueiam o merge.
-- **Vercel Preview Deployments:** Todo PR recebe uma URL exclusiva de homologação conectada às variáveis seguras de Preview.
-- **Deploy Automatizado e Migrações:** Ao aprovar o merge na `main`, o pipeline executa `prisma generate && prisma migrate deploy && next build`, aplicando migrações pendentes de forma não destrutiva no Supabase antes de publicar a nova versão.
+- **GitHub Actions (CI):** Cada *Pull Request* dispara a checagem de lint (`npm run lint`), verificação de tipagem estrita do TypeScript, execução da suíte de testes automatizados (`npm test`) e validação do build Next.js/Prisma. Falhas em qualquer etapa impedem o merge.
+- **Vercel Preview Deployments:** Cada *Pull Request* gera automaticamente uma URL isolada de homologação conectada às variáveis de ambiente de *Preview*.
+- **Deploy Automatizado e Migrações (CD):** Após o merge na `main`, a Vercel executa o script de build (`prisma generate && prisma migrate deploy && next build`), aplicando migrações pendentes de forma não destrutiva no banco PostgreSQL (Supabase) antes de publicar a nova versão em produção.
 
 ---
 
-## 10. Documentação da API
+## 9. Documentação da API (OpenAPI 3.0 / Swagger)
 
-### `POST /api/leads`
-Registra ou atualiza um lead na camada pública antes da etapa de validação OTP. Requer contexto de tenant válido.
+Todos os endpoints públicos, webhooks e rotas administrativas estão documentados seguindo a especificação **OpenAPI 3.0.3**, incluindo schemas de entrada/saída, códigos de status HTTP, cabeçalho Multi-Tenant (`x-tenant-slug`) e autenticação via cookie JWT (`hs_admin_session`).
 
-- **Headers:**
-  - `Content-Type: application/json`
-  - `x-tenant-slug: hotel-serpa` *(Injetado e validado pelo Middleware/Rota)*
-- **Body:**
-  ```json
-  {
-    "nome": "Maria da Silva",
-    "email": "maria@email.com",
-    "whatsapp": "92999999999",
-    "aceitaOfertas": true
-  }
-  ```
-- **Pipeline de Segurança:** `Rate Limiting` ➔ `Verificação de Tenant Ativo` ➔ `Zod Parsing (.strict)` ➔ `SQL Parameterization` ➔ `Sanitized Response` (ocultação de metadados internos).
-- **Respostas HTTP:**
-  - `201 Created` — Lead registrado com sucesso.
-  - `400 Bad Request` — Falha na validação dos campos enviados.
-  - `404 Not Found` — Tenant inexistente ou inativo.
-  - `429 Too Many Requests` — Limite de requisições por IP excedido.
+- **Interface Interativa (Swagger UI):** `http://localhost:3000/docs` *(ou `https://hotel-system-monsalve.vercel.app/docs` em produção)*
+- **Especificação JSON (Postman / Insomnia):** `http://localhost:3000/api/docs`
+
+### Principais Grupos de Endpoints
+- **Funil Público & OTP:** `POST /api/leads`, `POST /api/email/send-code`, `POST /api/email/verify`
+- **Pagamentos & Voucher:** `POST /api/payments`, `GET /api/payments/{reservaId}/status`, `GET /api/reservas/{codigo}/voucher`
+- **Webhooks:** `POST /api/webhooks/mercadopago` *(validação HMAC-SHA256 e processamento idempotente)*
+- **Admin & Recepção:** `POST /api/admin/auth/login`, `POST /api/admin/auth/logout`, `GET /api/admin/{slug}/overview`, `GET|POST|PATCH /api/admin/{slug}/reservas`, `POST|PATCH /api/admin/{slug}/quartos`, `POST|PATCH /api/admin/{slug}/funcionarios`, `PATCH /api/admin/{slug}/configuracoes`
