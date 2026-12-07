@@ -14,6 +14,13 @@ export interface PontoOcupacao {
   percentual: number;
 }
 
+export interface ResumoMetodoPagamento {
+  total: number;
+  online: number;
+  presencial: number;
+  quantidade: number;
+}
+
 export interface DashboardOverviewData {
   hotel: {
     id: string;
@@ -67,6 +74,8 @@ export interface DashboardOverviewData {
     leadsEmailValidado: number;
     leadsComReservaIniciada: number;
     leadsConvertidos: number;
+    leadsSemReserva: number;
+    leadsValidadosSemReserva: number;
     abandonosPreOtp: number;
     abandonosCheckout: number;
     taxaConversaoGlobal: number;
@@ -78,8 +87,13 @@ export interface DashboardOverviewData {
     vendasOnline: number;
     vendasPresenciais: number;
     reservasPendentes: number;
+    reservasCanceladas: number;
     naoConcluidas: number;
     valorTotalVendas: number;
+    totalDiariasConfirmadas: number;
+    ticketMedioReserva: number;
+    diariaMedia: number;
+    mediaDiariasPorReserva: number;
   };
   conciliacao: {
     receitaTotalAprovada: number;
@@ -90,6 +104,14 @@ export interface DashboardOverviewData {
     receitaPresencialBalcaoSaldos: number;
     receitaConsumosExtras: number;
     previsaoSaldoCheckin70: number;
+    totaisPorMetodo: {
+      PIX: ResumoMetodoPagamento;
+      CARTAO_CREDITO: ResumoMetodoPagamento;
+      CARTAO_DEBITO: ResumoMetodoPagamento;
+      DINHEIRO: ResumoMetodoPagamento;
+    };
+    totalConfirmadoPorMetodo: number;
+    outrosSemMetodoRegistrado: number;
     ultimosPagamentos: Array<{
       id: string;
       codigoReserva: string;
@@ -103,6 +125,8 @@ export interface DashboardOverviewData {
   };
   reservas: Array<{
     id: string;
+    leadId: string;
+    qtdHospedesFicha: number;
     codigoLocalizador: string;
     origem: OrigemReserva;
     status: StatusReserva;
@@ -189,6 +213,12 @@ function toHotelDateKey(date: Date): string {
 
 function toPlannedDateKey(date: Date): string {
   return date.toISOString().slice(0, 10);
+}
+
+function calcularDiariasPlanejadas(checkIn: Date, checkOut: Date): number {
+  const inicio = new Date(`${toPlannedDateKey(checkIn)}T00:00:00.000Z`).getTime();
+  const fim = new Date(`${toPlannedDateKey(checkOut)}T00:00:00.000Z`).getTime();
+  return Math.max(1, Math.round((fim - inicio) / (1000 * 60 * 60 * 24)));
 }
 
 function addDaysToKey(dateKey: string, deltaDays: number): string {
@@ -305,6 +335,9 @@ export class AdminDashboardService {
           include: {
             lead: true,
             quarto: true,
+            _count: {
+              select: { hospedesFnrh: true },
+            },
           },
           orderBy: { criadoEm: 'desc' },
         }),
@@ -589,16 +622,26 @@ export class AdminDashboardService {
     let faturamentoMes = 0;
     let faturamentoMesAnterior = 0;
 
-    const somaPagamentosPorReserva = new Map<string, number>();
+    const totaisPorMetodo: Record<MetodoPagamento, ResumoMetodoPagamento> = {
+      PIX: { total: 0, online: 0, presencial: 0, quantidade: 0 },
+      CARTAO_CREDITO: { total: 0, online: 0, presencial: 0, quantidade: 0 },
+      CARTAO_DEBITO: { total: 0, online: 0, presencial: 0, quantidade: 0 },
+      DINHEIRO: { total: 0, online: 0, presencial: 0, quantidade: 0 },
+    };
+
+    // Soma apenas pagamentos de diárias/taxa de reserva para reconciliar com reserva.valorPago
+    const somaPagamentosHospedagemPorReserva = new Map<string, number>();
 
     pagamentosAprovados.forEach((p) => {
       const val = Number(p.valor);
       const mesPagamento = toHotelDateKey(p.criadoEm).slice(0, 7);
 
-      somaPagamentosPorReserva.set(
-        p.reservaId,
-        roundCurrency((somaPagamentosPorReserva.get(p.reservaId) || 0) + val)
-      );
+      if (p.tipo !== TipoPagamento.CONSUMO_EXTRA) {
+        somaPagamentosHospedagemPorReserva.set(
+          p.reservaId,
+          roundCurrency((somaPagamentosHospedagemPorReserva.get(p.reservaId) || 0) + val)
+        );
+      }
 
       if (mesPagamento === mesAtualPrefix) {
         faturamentoMes += val;
@@ -608,6 +651,17 @@ export class AdminDashboardService {
 
       const isDigital =
         p.reserva.origem === OrigemReserva.ONLINE && p.tipo === TipoPagamento.SINAL_30;
+
+      const bucket = totaisPorMetodo[p.metodo];
+      if (bucket) {
+        bucket.total += val;
+        bucket.quantidade += 1;
+        if (isDigital) {
+          bucket.online += val;
+        } else {
+          bucket.presencial += val;
+        }
+      }
 
       if (isDigital) {
         receitaDigitalSinais += val;
@@ -627,7 +681,7 @@ export class AdminDashboardService {
       if (!STATUS_CONFIRMADOS.includes(r.status)) return;
 
       const pagoReserva = Number(r.valorPago);
-      const pagoNosRegistros = somaPagamentosPorReserva.get(r.id) || 0;
+      const pagoNosRegistros = somaPagamentosHospedagemPorReserva.get(r.id) || 0;
       const diferencaNaoRegistrada = roundCurrency(pagoReserva - pagoNosRegistros);
 
       if (diferencaNaoRegistrada >= 0.01) {
@@ -687,6 +741,12 @@ export class AdminDashboardService {
     faturamentoMes = roundCurrency(Math.max(0, faturamentoMes));
     faturamentoMesAnterior = roundCurrency(Math.max(0, faturamentoMesAnterior));
 
+    (Object.keys(totaisPorMetodo) as MetodoPagamento[]).forEach((key) => {
+      totaisPorMetodo[key].total = roundCurrency(totaisPorMetodo[key].total);
+      totaisPorMetodo[key].online = roundCurrency(totaisPorMetodo[key].online);
+      totaisPorMetodo[key].presencial = roundCurrency(totaisPorMetodo[key].presencial);
+    });
+
     const receitaConsumosExtras = roundCurrency(
       Math.max(pagamentosConsumoExtra, totalConsumosLancados)
     );
@@ -699,6 +759,17 @@ export class AdminDashboardService {
     receitaDigitalCartao = roundCurrency(receitaDigitalCartao);
     const receitaTotalAprovada = roundCurrency(
       receitaDigitalSinais + receitaPresencialTotal
+    );
+
+    const totalConfirmadoPorMetodo = roundCurrency(
+      totaisPorMetodo.PIX.total +
+        totaisPorMetodo.CARTAO_CREDITO.total +
+        totaisPorMetodo.CARTAO_DEBITO.total +
+        totaisPorMetodo.DINHEIRO.total
+    );
+
+    const outrosSemMetodoRegistrado = roundCurrency(
+      Math.max(0, receitaTotalAprovada - totalConfirmadoPorMetodo)
     );
 
     const previsaoSaldoCheckin70 = roundCurrency(
@@ -733,11 +804,10 @@ export class AdminDashboardService {
         STATUS_CONFIRMADOS.includes(r.status)
     ).length;
 
+    // Matemática fechada da jornada de solicitações -> reservas confirmadas
     const totalLeads = leads.length;
     const leadsEmailValidado = leads.filter((l) => l.emailValidado).length;
-    const leadsComReservaIniciada = leads.filter(
-      (l) => l.reservas.length > 0
-    ).length;
+    const leadsComReservaIniciada = leads.filter((l) => l.reservas.length > 0).length;
     const leadsConvertidos = leads.filter((l) =>
       l.reservas.some((r) => STATUS_CONFIRMADOS.includes(r.status))
     ).length;
@@ -748,7 +818,6 @@ export class AdminDashboardService {
     ).length;
     const leadsValidadosSemReserva = Math.max(0, leadsSemReserva - leadsSemOtp);
 
-    const reservasIniciadas = reservas.length;
     const vendasConfirmadasLista = reservas.filter((r) =>
       STATUS_CONFIRMADOS.includes(r.status)
     );
@@ -762,17 +831,42 @@ export class AdminDashboardService {
     const reservasPendentes = reservas.filter(
       (r) => r.status === StatusReserva.PENDENTE
     ).length;
-    const reservasNaoConcluidas = Math.max(0, reservasIniciadas - vendasConfirmadas);
+    const reservasCanceladas = reservas.filter(
+      (r) => r.status === StatusReserva.CANCELADA
+    ).length;
+
+    const reservasIniciadas =
+      vendasConfirmadas + reservasPendentes + reservasCanceladas;
 
     const totalOportunidades = reservasIniciadas + leadsSemReserva;
-    const identificacoesConfirmadas = Math.max(0, totalOportunidades - leadsSemOtp);
-    const naoConcluidas = Math.max(0, totalOportunidades - vendasConfirmadas);
+    const identificacoesConfirmadas = reservasIniciadas + leadsValidadosSemReserva;
+    const naoConcluidas =
+      leadsSemOtp + leadsValidadosSemReserva + reservasPendentes + reservasCanceladas;
     const abandonosPreOtp = leadsSemOtp;
-    const abandonosCheckout = leadsValidadosSemReserva + reservasNaoConcluidas;
+    const abandonosCheckout =
+      leadsValidadosSemReserva + reservasPendentes + reservasCanceladas;
 
     const valorTotalVendas = roundCurrency(
       vendasConfirmadasLista.reduce((acc, r) => acc + Number(r.valorTotal), 0)
     );
+
+    const totalDiariasConfirmadas = vendasConfirmadasLista.reduce(
+      (acc, r) => acc + calcularDiariasPlanejadas(r.checkInPrevisto, r.checkOutPrevisto),
+      0
+    );
+
+    const ticketMedioReserva =
+      vendasConfirmadas > 0 ? roundCurrency(valorTotalVendas / vendasConfirmadas) : 0;
+
+    const diariaMedia =
+      totalDiariasConfirmadas > 0
+        ? roundCurrency(valorTotalVendas / totalDiariasConfirmadas)
+        : 0;
+
+    const mediaDiariasPorReserva =
+      vendasConfirmadas > 0
+        ? roundOneDecimal(totalDiariasConfirmadas / vendasConfirmadas)
+        : 0;
 
     const taxaConversaoGlobal =
       totalOportunidades > 0
@@ -838,6 +932,8 @@ export class AdminDashboardService {
         leadsEmailValidado,
         leadsComReservaIniciada,
         leadsConvertidos,
+        leadsSemReserva,
+        leadsValidadosSemReserva,
         abandonosPreOtp,
         abandonosCheckout,
         taxaConversaoGlobal,
@@ -849,8 +945,13 @@ export class AdminDashboardService {
         vendasOnline,
         vendasPresenciais,
         reservasPendentes,
+        reservasCanceladas,
         naoConcluidas,
         valorTotalVendas,
+        totalDiariasConfirmadas,
+        ticketMedioReserva,
+        diariaMedia,
+        mediaDiariasPorReserva,
       },
       conciliacao: {
         receitaTotalAprovada,
@@ -861,7 +962,10 @@ export class AdminDashboardService {
         receitaPresencialBalcaoSaldos,
         receitaConsumosExtras,
         previsaoSaldoCheckin70,
-        ultimosPagamentos: pagamentosAprovados.slice(0, 20).map((p) => ({
+        totaisPorMetodo,
+        totalConfirmadoPorMetodo,
+        outrosSemMetodoRegistrado,
+        ultimosPagamentos: pagamentosAprovados.slice(0, 30).map((p) => ({
           id: p.id,
           codigoReserva: p.reserva.codigoLocalizador || 'BALCAO',
           hospedeNome: p.reserva.hospedeNome || p.reserva.lead.nome,
@@ -881,6 +985,8 @@ export class AdminDashboardService {
         const pago = Number(r.valorPago);
         return {
           id: r.id,
+          leadId: r.leadId,
+          qtdHospedesFicha: r._count.hospedesFnrh,
           codigoLocalizador: r.codigoLocalizador || r.id.slice(0, 6).toUpperCase(),
           origem: r.origem,
           status: r.status,
