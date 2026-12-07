@@ -169,33 +169,30 @@ export default function PagamentoMethodTabs({
         </div>
       )}
 
-      {/* ABA PIX */}
+      {/* ABA PIX (SEM EXIGIR CPF) */}
       {metodo === 'PIX' && (
         <div>
           {!pixData ? (
             <form onSubmit={onGeneratePix} className="space-y-5">
-              <div className="border border-slate-200 rounded-2xl p-5 sm:p-6 bg-slate-50/40">
-                <p className="text-xs font-semibold text-slate-600 mb-4">
-                  Dados para emissão do Pix
-                </p>
-
-                <label className="block text-[11px] sm:text-xs font-bold text-[var(--color-primary)] uppercase tracking-wide mb-2">
-                  CPF do pagador
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={14}
-                  required
-                  value={cpf}
-                  onChange={(e) => onCpfChange(e.target.value)}
-                  placeholder="000.000.000-00"
-                  className="w-full px-4 py-3.5 bg-white border border-slate-200 rounded-xl focus:ring-2 outline-none text-sm focus:border-transparent"
-                  style={{ '--tw-ring-color': hotelConfig.corSecundaria } as React.CSSProperties}
-                />
-                <p className="text-[11px] text-slate-400 mt-2">
-                  Necessário para emissão segura do QR Code Pix da taxa de reserva.
-                </p>
+              <div className="border border-slate-200 rounded-2xl p-5 sm:p-6 bg-slate-50/40 flex items-center gap-4">
+                <div
+                  className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: `${hotelConfig.corPrincipal}14`,
+                    color: hotelConfig.corPrincipal,
+                  }}
+                >
+                  <QrCode className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-slate-800">
+                    QR Code Pix instantâneo
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Gere o código abaixo para pagar no aplicativo do seu banco e receber o
+                    voucher na hora.
+                  </p>
+                </div>
               </div>
 
               <button

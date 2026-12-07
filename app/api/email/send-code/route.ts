@@ -24,7 +24,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Formato inválido.' }, { status: 415 });
     }
 
-    const ip = request.headers.get('x-forwarded-for') ?? '127.0.0.1';
+    const ip = request.headers.get('x-forwarded-for')?.split(',')[0].trim() ?? '127.0.0.1';
     if (!checkRateLimit(`otp-send:${ip}`, 5, 60000)) {
       return NextResponse.json(
         { error: 'Muitas solicitações de código. Aguarde um minuto e tente novamente.' },
@@ -42,7 +42,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const { email } = parsed.data;
+    const emailNormalizado = parsed.data.email;
 
     const hotel = await prisma.hotel.findUnique({
       where: { slug, ativo: true },
@@ -61,13 +61,24 @@ export async function POST(request: Request) {
       );
     }
 
-    const lead = await prisma.lead.findFirst({
-      where: {
-        hotelId: hotel.id,
-        email: { equals: email, mode: 'insensitive' },
-      },
-      select: { id: true },
-    });
+    const [lead, otpAnterior] = await Promise.all([
+      prisma.lead.findFirst({
+        where: {
+          hotelId: hotel.id,
+          email: { equals: emailNormalizado, mode: 'insensitive' },
+        },
+        select: { id: true, nome: true, whatsapp: true },
+      }),
+      prisma.otp.findUnique({
+        where: {
+          hotelId_email: {
+            hotelId: hotel.id,
+            email: emailNormalizado,
+          },
+        },
+        select: { nomeTemp: true, whatsappTemp: true },
+      }),
+    ]);
 
     if (!lead) {
       return NextResponse.json(
@@ -76,20 +87,34 @@ export async function POST(request: Request) {
       );
     }
 
+    const nomeReservaTemp = parsed.data.nome || otpAnterior?.nomeTemp || lead.nome;
+    const whatsappReservaTemp =
+      parsed.data.whatsapp || otpAnterior?.whatsappTemp || lead.whatsapp;
+
     const codigo = crypto.randomInt(100000, 1000000).toString();
     const codigoHash = await bcrypt.hash(codigo, 10);
     const expiraEm = new Date(Date.now() + OTP_EXPIRATION_MINUTES * 60 * 1000);
 
     await prisma.otp.upsert({
-      where: { email },
+      where: {
+        hotelId_email: {
+          hotelId: hotel.id,
+          email: emailNormalizado,
+        },
+      },
       update: {
+        nomeTemp: nomeReservaTemp,
+        whatsappTemp: whatsappReservaTemp,
         codigoHash,
         expiraEm,
         tentativas: 0,
         utilizado: false,
       },
       create: {
-        email,
+        hotelId: hotel.id,
+        email: emailNormalizado,
+        nomeTemp: nomeReservaTemp,
+        whatsappTemp: whatsappReservaTemp,
         codigoHash,
         expiraEm,
         tentativas: 0,
@@ -98,7 +123,7 @@ export async function POST(request: Request) {
     });
 
     await sendOtpEmail({
-      to: email,
+      to: emailNormalizado,
       codigo,
       hotelNome: hotel.nome,
       corPrincipal: hotel.corPrincipal,

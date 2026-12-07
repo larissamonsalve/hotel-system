@@ -298,6 +298,7 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     const dto = parsed.data;
+    const emailNormalizado = dto.email.trim().toLowerCase();
     const hojeKey = getTodayHotelKey();
 
     if (dto.checkIn < hojeKey) {
@@ -396,31 +397,47 @@ export async function POST(request: Request, context: RouteContext) {
         };
       }
 
-      const lead = await tx.lead.upsert({
+      // Preserva o cadastro principal do Lead se já validado, evitando sobrescrever histórico
+      const leadExistente = await tx.lead.findUnique({
         where: {
           hotelId_email: {
             hotelId: session.hotelId,
-            email: dto.email,
+            email: emailNormalizado,
           },
         },
-        update: {
-          nome: dto.nome,
-          whatsapp: dto.whatsapp,
-          emailValidado: true,
-        },
-        create: {
-          hotelId: session.hotelId,
-          nome: dto.nome,
-          email: dto.email,
-          whatsapp: dto.whatsapp,
-          emailValidado: true,
-        },
+        select: { id: true, emailValidado: true },
       });
+
+      const lead = leadExistente
+        ? leadExistente.emailValidado
+          ? leadExistente
+          : await tx.lead.update({
+              where: { id: leadExistente.id },
+              data: {
+                nome: dto.nome,
+                whatsapp: dto.whatsapp,
+                emailValidado: true,
+              },
+              select: { id: true },
+            })
+        : await tx.lead.create({
+            data: {
+              hotelId: session.hotelId,
+              nome: dto.nome,
+              email: emailNormalizado,
+              whatsapp: dto.whatsapp,
+              emailValidado: true,
+            },
+            select: { id: true },
+          });
 
       const reserva = await tx.reserva.create({
         data: {
           hotelId: session.hotelId,
           codigoLocalizador,
+          hospedeNome: dto.nome,
+          hospedeEmail: emailNormalizado,
+          hospedeWhatsapp: dto.whatsapp,
           origem: OrigemReserva.BALCAO,
           status: StatusReserva.CONFIRMADA_BALCAO,
           leadId: lead.id,

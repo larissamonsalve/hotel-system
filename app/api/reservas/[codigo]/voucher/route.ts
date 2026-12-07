@@ -2,25 +2,41 @@ import { NextResponse } from 'next/server';
 import { MetodoPagamento, StatusReserva } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { generateVoucherPdf } from '@/lib/pdf-voucher';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 interface RouteContext {
   params: Promise<{ codigo: string }>;
 }
 
+const CODIGO_REGEX = /^[A-Z0-9]{4,16}$/;
+
 export async function GET(request: Request, context: RouteContext) {
   try {
+    const ip =
+      request.headers.get('x-forwarded-for')?.split(',')[0].trim() || '127.0.0.1';
+    if (!checkRateLimit(`voucher-pdf:${ip}`, 15, 60000)) {
+      return NextResponse.json(
+        { error: 'Muitas solicitações seguidas. Aguarde um instante.' },
+        { status: 429 }
+      );
+    }
+
     const { codigo } = await context.params;
     const { searchParams } = new URL(request.url);
-    const email = searchParams.get('email')?.trim().toLowerCase();
+    const codigoLimpo = codigo?.trim().toUpperCase() || '';
+    const email = searchParams.get('email')?.trim().toLowerCase() || '';
 
-    if (!codigo || !email) {
-      return NextResponse.json({ error: 'Dados obrigatórios ausentes.' }, { status: 400 });
+    if (!codigoLimpo || !CODIGO_REGEX.test(codigoLimpo) || !email || email.length > 120) {
+      return NextResponse.json({ error: 'Dados obrigatórios inválidos.' }, { status: 400 });
     }
 
     const reserva = await prisma.reserva.findFirst({
       where: {
-        codigoLocalizador: codigo.toUpperCase(),
-        lead: { email: { equals: email, mode: 'insensitive' } },
+        codigoLocalizador: codigoLimpo,
+        OR: [
+          { hospedeEmail: { equals: email, mode: 'insensitive' } },
+          { lead: { email: { equals: email, mode: 'insensitive' } } },
+        ],
         status: {
           in: [
             StatusReserva.TAXA_RESERVA,
@@ -49,6 +65,13 @@ export async function GET(request: Request, context: RouteContext) {
       );
     }
 
+    const codigoSeguro = (reserva.codigoLocalizador || codigoLimpo).replace(
+      /[^A-Z0-9_-]/gi,
+      ''
+    );
+    const hospedeNome = reserva.hospedeNome || reserva.lead.nome;
+    const hospedeEmail = reserva.hospedeEmail || reserva.lead.email;
+
     const valorTotal = Number(reserva.valorTotal);
     const valorPago = Number(reserva.valorPago);
     const saldoRestante = Math.max(0, Math.round((valorTotal - valorPago) * 100) / 100);
@@ -58,14 +81,14 @@ export async function GET(request: Request, context: RouteContext) {
       reserva.pagamentos[0]?.metodo === MetodoPagamento.PIX ? 'Pix' : 'Cartão de Crédito';
 
     const pdfBuffer = await generateVoucherPdf({
-      codigoLocalizador: reserva.codigoLocalizador || codigo.toUpperCase(),
+      codigoLocalizador: codigoSeguro,
       hotelNome: reserva.hotel.nome,
       hotelEndereco: reserva.hotel.endereco,
       hotelTelefone: reserva.hotel.telefone,
       corPrincipal: reserva.hotel.corPrincipal,
       corSecundaria: reserva.hotel.corSecundaria,
-      hospedeNome: reserva.lead.nome,
-      hospedeEmail: reserva.lead.email,
+      hospedeNome,
+      hospedeEmail,
       cpfMascarado: reserva.cpfMascarado,
       quartoTipo: reserva.quarto.tipo,
       capacidade: reserva.quarto.capacidade,
@@ -83,8 +106,9 @@ export async function GET(request: Request, context: RouteContext) {
       status: 200,
       headers: {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="voucher-${reserva.codigoLocalizador}.pdf"`,
-        'Cache-Control': 'no-store',
+        'Content-Disposition': `attachment; filename="voucher-${codigoSeguro}.pdf"`,
+        'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+        'X-Content-Type-Options': 'nosniff',
       },
     });
   } catch (error) {

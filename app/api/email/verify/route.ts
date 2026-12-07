@@ -40,7 +40,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const { email, codigo } = parsed.data;
+    const emailNormalizado = parsed.data.email.trim().toLowerCase();
+    const { codigo } = parsed.data;
 
     const hotel = await prisma.hotel.findUnique({
       where: { slug, ativo: true },
@@ -55,7 +56,12 @@ export async function POST(request: Request) {
     }
 
     const otpRegistro = await prisma.otp.findUnique({
-      where: { email },
+      where: {
+        hotelId_email: {
+          hotelId: hotel.id,
+          email: emailNormalizado,
+        },
+      },
     });
 
     if (!otpRegistro) {
@@ -111,19 +117,47 @@ export async function POST(request: Request) {
       );
     }
 
-    await prisma.$transaction([
-      prisma.otp.update({
+    await prisma.$transaction(async (tx) => {
+      await tx.otp.update({
         where: { id: otpRegistro.id },
         data: { utilizado: true },
-      }),
-      prisma.lead.updateMany({
+      });
+
+      const leadExistente = await tx.lead.findUnique({
         where: {
-          hotelId: hotel.id,
-          email: { equals: email, mode: 'insensitive' },
+          hotelId_email: {
+            hotelId: hotel.id,
+            email: emailNormalizado,
+          },
         },
-        data: { emailValidado: true },
-      }),
-    ]);
+        select: { id: true, emailValidado: true },
+      });
+
+      if (leadExistente) {
+        await tx.lead.update({
+          where: { id: leadExistente.id },
+          data: {
+            emailValidado: true,
+            ...(!leadExistente.emailValidado && otpRegistro.nomeTemp
+              ? { nome: otpRegistro.nomeTemp }
+              : {}),
+            ...(!leadExistente.emailValidado && otpRegistro.whatsappTemp
+              ? { whatsapp: otpRegistro.whatsappTemp }
+              : {}),
+          },
+        });
+      } else if (otpRegistro.nomeTemp && otpRegistro.whatsappTemp) {
+        await tx.lead.create({
+          data: {
+            hotelId: hotel.id,
+            nome: otpRegistro.nomeTemp,
+            email: emailNormalizado,
+            whatsapp: otpRegistro.whatsappTemp,
+            emailValidado: true,
+          },
+        });
+      }
+    });
 
     return NextResponse.json(
       { verified: true, message: 'E-mail verificado com sucesso!' },

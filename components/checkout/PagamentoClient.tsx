@@ -160,6 +160,7 @@ export default function PagamentoClient({
       try {
         sessionStorage.removeItem(`checkout_draft_${slug}`);
       } catch {
+        // Ignora caso sessionStorage esteja indisponível
       }
       router.push(
         `/h/${slug}/confirmacao?codigo=${encodeURIComponent(codigoLocalizador)}&email=${encodeURIComponent(email)}`
@@ -168,7 +169,6 @@ export default function PagamentoClient({
     [email, router, slug]
   );
 
-  // Timer regressivo do Pix
   useEffect(() => {
     if (!pixData) return;
     const timer = setInterval(() => {
@@ -177,7 +177,6 @@ export default function PagamentoClient({
     return () => clearInterval(timer);
   }, [pixData]);
 
-  // Polling silencioso para detectar confirmação automaticamente (inclusive em localhost)
   useEffect(() => {
     if (!pixData) return;
     const interval = setInterval(async () => {
@@ -206,14 +205,8 @@ export default function PagamentoClient({
     e.preventDefault();
     setErro(null);
     setAviso(null);
-
-    const cpfLimpo = cpf.replace(/\D/g, '');
-    if (cpfLimpo.length !== 11) {
-      setErro('Informe um CPF válido com 11 dígitos.');
-      return;
-    }
-
     setLoading(true);
+
     try {
       const response = await fetch('/api/payments', {
         method: 'POST',
@@ -227,7 +220,6 @@ export default function PagamentoClient({
           quartoId: quarto.id,
           checkIn,
           checkOut,
-          cpf: cpfLimpo,
         }),
       });
 

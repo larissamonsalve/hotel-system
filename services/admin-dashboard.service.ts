@@ -234,8 +234,12 @@ function contarQuartosOcupadosNoDia(
 
   for (const r of reservasConfirmadas) {
     if (r.status === StatusReserva.EM_ANDAMENTO) {
-      const startAtivo = r.inRealKey && r.inRealKey < r.inPrevKey ? r.inRealKey : r.inRealKey || r.inPrevKey;
-      const endAtivo = r.outPrevKey > hojeKey ? r.outPrevKey : addDaysToKey(hojeKey, 1);
+      const startAtivo =
+        r.inRealKey && r.inRealKey < r.inPrevKey
+          ? r.inRealKey
+          : r.inRealKey || r.inPrevKey;
+      const endAtivo =
+        r.outPrevKey > hojeKey ? r.outPrevKey : addDaysToKey(hojeKey, 1);
       if (dayKey >= startAtivo && dayKey < endAtivo) {
         ocupados.add(r.quartoId);
         continue;
@@ -256,7 +260,11 @@ function contarQuartosOcupadosNoDia(
     }
 
     if (dayKey >= r.inPrevKey && dayKey < r.outPrevKey) {
-      if (r.status === StatusReserva.FINALIZADA && r.outRealKey && dayKey >= r.outRealKey) {
+      if (
+        r.status === StatusReserva.FINALIZADA &&
+        r.outRealKey &&
+        dayKey >= r.outRealKey
+      ) {
         continue;
       }
       ocupados.add(r.quartoId);
@@ -324,6 +332,7 @@ export class AdminDashboardService {
                 status: true,
                 codigoLocalizador: true,
                 origem: true,
+                hospedeNome: true,
                 lead: { select: { nome: true } },
               },
             },
@@ -423,7 +432,9 @@ export class AdminDashboardService {
             );
 
       const perc =
-        totalQuartos > 0 ? Math.min(100, roundOneDecimal((qtdOcupados / totalQuartos) * 100)) : 0;
+        totalQuartos > 0
+          ? Math.min(100, roundOneDecimal((qtdOcupados / totalQuartos) * 100))
+          : 0;
 
       pontosSemana.push({
         label: nomesDias[dtNoon.getUTCDay()],
@@ -464,9 +475,12 @@ export class AdminDashboardService {
       }
 
       const capacidadeJanela = totalQuartos * 7;
-      const rawPerc = capacidadeJanela > 0 ? (quartosDiaAcumulados / capacidadeJanela) * 100 : 0;
+      const rawPerc =
+        capacidadeJanela > 0 ? (quartosDiaAcumulados / capacidadeJanela) * 100 : 0;
       const perc =
-        quartosDiaAcumulados > 0 ? Math.min(100, Math.max(0.1, roundOneDecimal(rawPerc))) : 0;
+        quartosDiaAcumulados > 0
+          ? Math.min(100, Math.max(0.1, roundOneDecimal(rawPerc)))
+          : 0;
 
       pontosMes.push({
         label: `Semana ${4 - w}`,
@@ -477,7 +491,9 @@ export class AdminDashboardService {
 
     const mediaMensal =
       pontosMes.length > 0
-        ? roundOneDecimal(pontosMes.reduce((acc, p) => acc + p.percentual, 0) / pontosMes.length)
+        ? roundOneDecimal(
+            pontosMes.reduce((acc, p) => acc + p.percentual, 0) / pontosMes.length
+          )
         : 0;
 
     const pontosTrimestre: PontoOcupacao[] = [];
@@ -527,7 +543,8 @@ export class AdminDashboardService {
     const mediaTrimestral =
       pontosTrimestre.length > 0
         ? roundOneDecimal(
-            pontosTrimestre.reduce((acc, p) => acc + p.percentual, 0) / pontosTrimestre.length
+            pontosTrimestre.reduce((acc, p) => acc + p.percentual, 0) /
+              pontosTrimestre.length
           )
         : 0;
 
@@ -537,8 +554,12 @@ export class AdminDashboardService {
     reservas.forEach((r) => {
       if (r.status === StatusReserva.CANCELADA) return;
 
-      const inRealHoje = r.checkInReal ? toHotelDateKey(r.checkInReal) === hojeKey : false;
-      const outRealHoje = r.checkOutReal ? toHotelDateKey(r.checkOutReal) === hojeKey : false;
+      const inRealHoje = r.checkInReal
+        ? toHotelDateKey(r.checkInReal) === hojeKey
+        : false;
+      const outRealHoje = r.checkOutReal
+        ? toHotelDateKey(r.checkOutReal) === hojeKey
+        : false;
 
       const inPrevHoje =
         STATUS_CONFIRMADOS.includes(r.status) &&
@@ -617,7 +638,10 @@ export class AdminDashboardService {
           faturamentoMesAnterior += diferencaNaoRegistrada;
         }
 
-        if (r.origem === OrigemReserva.ONLINE && r.status === StatusReserva.TAXA_RESERVA) {
+        if (
+          r.origem === OrigemReserva.ONLINE &&
+          r.status === StatusReserva.TAXA_RESERVA
+        ) {
           receitaDigitalSinais += diferencaNaoRegistrada;
           receitaDigitalPix += diferencaNaoRegistrada;
         } else {
@@ -626,8 +650,14 @@ export class AdminDashboardService {
       }
     });
 
-    const totalConsumosLancados = consumos.reduce((acc, c) => acc + Number(c.valorTotal), 0);
-    const consumosNaoPagosDireto = Math.max(0, totalConsumosLancados - pagamentosConsumoExtra);
+    const totalConsumosLancados = consumos.reduce(
+      (acc, c) => acc + Number(c.valorTotal),
+      0
+    );
+    const consumosNaoPagosDireto = Math.max(
+      0,
+      totalConsumosLancados - pagamentosConsumoExtra
+    );
 
     if (consumosNaoPagosDireto > 0) {
       consumos.forEach((c) => {
@@ -667,7 +697,9 @@ export class AdminDashboardService {
     receitaDigitalSinais = roundCurrency(receitaDigitalSinais);
     receitaDigitalPix = roundCurrency(receitaDigitalPix);
     receitaDigitalCartao = roundCurrency(receitaDigitalCartao);
-    const receitaTotalAprovada = roundCurrency(receitaDigitalSinais + receitaPresencialTotal);
+    const receitaTotalAprovada = roundCurrency(
+      receitaDigitalSinais + receitaPresencialTotal
+    );
 
     const previsaoSaldoCheckin70 = roundCurrency(
       reservas
@@ -677,7 +709,10 @@ export class AdminDashboardService {
             r.status === StatusReserva.CONFIRMADA_BALCAO ||
             r.status === StatusReserva.EM_ANDAMENTO
         )
-        .reduce((acc, r) => acc + Math.max(0, Number(r.valorTotal) - Number(r.valorPago)), 0)
+        .reduce(
+          (acc, r) => acc + Math.max(0, Number(r.valorTotal) - Number(r.valorPago)),
+          0
+        )
     );
 
     const novosLeadsMes = leads.filter(
@@ -700,13 +735,17 @@ export class AdminDashboardService {
 
     const totalLeads = leads.length;
     const leadsEmailValidado = leads.filter((l) => l.emailValidado).length;
-    const leadsComReservaIniciada = leads.filter((l) => l.reservas.length > 0).length;
+    const leadsComReservaIniciada = leads.filter(
+      (l) => l.reservas.length > 0
+    ).length;
     const leadsConvertidos = leads.filter((l) =>
       l.reservas.some((r) => STATUS_CONFIRMADOS.includes(r.status))
     ).length;
 
     const leadsSemReserva = leads.filter((l) => l.reservas.length === 0).length;
-    const leadsSemOtp = leads.filter((l) => !l.emailValidado && l.reservas.length === 0).length;
+    const leadsSemOtp = leads.filter(
+      (l) => !l.emailValidado && l.reservas.length === 0
+    ).length;
     const leadsValidadosSemReserva = Math.max(0, leadsSemReserva - leadsSemOtp);
 
     const reservasIniciadas = reservas.length;
@@ -825,12 +864,13 @@ export class AdminDashboardService {
         ultimosPagamentos: pagamentosAprovados.slice(0, 20).map((p) => ({
           id: p.id,
           codigoReserva: p.reserva.codigoLocalizador || 'BALCAO',
-          hospedeNome: p.reserva.lead.nome,
+          hospedeNome: p.reserva.hospedeNome || p.reserva.lead.nome,
           valor: Number(p.valor),
           tipo: p.tipo,
           metodo: p.metodo,
           canal:
-            p.tipo === TipoPagamento.SINAL_30 && p.reserva.origem === OrigemReserva.ONLINE
+            p.tipo === TipoPagamento.SINAL_30 &&
+            p.reserva.origem === OrigemReserva.ONLINE
               ? 'DIGITAL'
               : 'PRESENCIAL',
           criadoEmISO: p.criadoEm.toISOString(),
@@ -844,9 +884,9 @@ export class AdminDashboardService {
           codigoLocalizador: r.codigoLocalizador || r.id.slice(0, 6).toUpperCase(),
           origem: r.origem,
           status: r.status,
-          hospedeNome: r.lead.nome,
-          hospedeEmail: r.lead.email,
-          hospedeWhatsapp: r.lead.whatsapp,
+          hospedeNome: r.hospedeNome || r.lead.nome,
+          hospedeEmail: r.hospedeEmail || r.lead.email,
+          hospedeWhatsapp: r.hospedeWhatsapp || r.lead.whatsapp,
           quartoId: r.quartoId,
           quartoNumero: r.quarto.numero,
           quartoTipo: r.quarto.tipo,
@@ -859,7 +899,9 @@ export class AdminDashboardService {
         };
       }),
       leads: leads.slice(0, 200).map((l) => {
-        const possuiConfirmada = l.reservas.some((r) => STATUS_CONFIRMADOS.includes(r.status));
+        const possuiConfirmada = l.reservas.some((r) =>
+          STATUS_CONFIRMADOS.includes(r.status)
+        );
         const etapaFunil = possuiConfirmada
           ? 'CONVERTIDO'
           : l.reservas.length > 0
