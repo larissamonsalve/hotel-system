@@ -288,7 +288,7 @@ export default function AdminDashboardClient({
             </div>
           )}
 
-          {activeTab !== 'quartos' && (
+          {activeTab !== 'quartos' && activeTab !== 'reservas' && (
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
                 <p
@@ -327,6 +327,7 @@ export default function AdminDashboardClient({
               slug={data.hotel.slug}
               searchQuery={searchQuery}
               data={data}
+              onNovaReserva={abrirModalNovaReserva}
             />
           )}
 

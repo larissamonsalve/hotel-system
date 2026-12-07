@@ -42,11 +42,16 @@ export default async function ConfirmacaoPage({
     redirect(`/h/${slug}`);
   }
 
+  const emailNormalizado = email.trim();
+
   const reserva = await prisma.reserva.findFirst({
     where: {
       hotelId: hotel.id,
       codigoLocalizador: codigo.toUpperCase(),
-      lead: { email: { equals: email, mode: 'insensitive' } },
+      OR: [
+        { hospedeEmail: { equals: emailNormalizado, mode: 'insensitive' } },
+        { lead: { email: { equals: emailNormalizado, mode: 'insensitive' } } },
+      ],
       status: {
         in: [
           StatusReserva.TAXA_RESERVA,
@@ -88,6 +93,9 @@ export default async function ConfirmacaoPage({
     politicaCancelamento: hotel.politicaCancelamento,
   };
 
+  const hospedeNomeVoucher = reserva.hospedeNome || reserva.lead.nome;
+  const hospedeEmailVoucher = reserva.hospedeEmail || reserva.lead.email;
+
   const mensagemAjuda = `Olá! Acabei de confirmar minha reserva #${reserva.codigoLocalizador} no ${hotel.nome} e gostaria de tirar uma dúvida.`;
 
   return (
@@ -97,8 +105,8 @@ export default async function ConfirmacaoPage({
       <ConfirmacaoVoucherCard
         slug={slug}
         codigoLocalizador={reserva.codigoLocalizador || codigo.toUpperCase()}
-        hospedeNome={reserva.lead.nome}
-        hospedeEmail={reserva.lead.email}
+        hospedeNome={hospedeNomeVoucher}
+        hospedeEmail={hospedeEmailVoucher}
         cpfMascarado={reserva.cpfMascarado}
         hotelNome={hotel.nome}
         hotelEndereco={hotel.endereco}

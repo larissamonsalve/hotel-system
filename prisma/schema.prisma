@@ -99,6 +99,7 @@ model Hotel {
   criadoEm     DateTime      @default(now())
   funcionarios Funcionario[]
   leads        Lead[]
+  otps         Otp[]
   quartos      Quarto[]
   reservas     Reserva[]
   pagamentos   Pagamento[]
@@ -139,13 +140,20 @@ model Lead {
 }
 
 model Otp {
-  id         String   @id @default(uuid())
-  email      String   @unique
-  codigoHash String
-  expiraEm   DateTime
-  tentativas Int      @default(0)
-  utilizado  Boolean  @default(false)
-  criadoEm   DateTime @default(now())
+  id           String   @id @default(uuid())
+  hotelId      String
+  hotel        Hotel    @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  email        String
+  nomeTemp     String?
+  whatsappTemp String?
+  codigoHash   String
+  expiraEm     DateTime
+  tentativas   Int      @default(0)
+  utilizado    Boolean  @default(false)
+  criadoEm     DateTime @default(now())
+
+  @@unique([hotelId, email])
+  @@index([hotelId, expiraEm])
 }
 
 model Quarto {
@@ -172,6 +180,9 @@ model Reserva {
   hotel             Hotel               @relation(fields: [hotelId], references: [id])
   codigoLocalizador String?             @unique
   cpfMascarado      String?
+  hospedeNome       String?
+  hospedeEmail      String?
+  hospedeWhatsapp   String?
   origem            OrigemReserva
   status            StatusReserva       @default(PENDENTE)
   leadId            String
@@ -193,30 +204,33 @@ model Reserva {
   pagamentos        Pagamento[]
   consumos          Consumo[]
   hospedesFnrh      HospedeFnrh[]
+
+  @@index([hotelId, status])
+  @@index([hotelId, leadId, status])
 }
 
 model HospedeFnrh {
-  id                  String            @id @default(uuid())
-  hotelId             String
-  hotel               Hotel             @relation(fields: [hotelId], references: [id])
-  reservaId           String
-  reserva             Reserva           @relation(fields: [reservaId], references: [id], onDelete: Cascade)
-  isTitular           Boolean           @default(false)
-  nomeCompleto        String
-  tipoDocumento       TipoDocumentoFnrh @default(CPF)
-  documento           String
-  dataNascimento      DateTime
-  nacionalidade       String            @default("Brasileira")
-  vinculoResponsavel  VinculoMenorFnrh @default(ADULTO_SEM_VINCULO)
-  autorizacaoConferida Boolean          @default(false)
-  telefone            String
-  email               String?
-  cep                 String?
-  endereco            String
-  cidade              String
-  estado              String
-  pais                String            @default("Brasil")
-  criadoEm            DateTime          @default(now())
+  id                   String            @id @default(uuid())
+  hotelId              String
+  hotel                Hotel             @relation(fields: [hotelId], references: [id])
+  reservaId            String
+  reserva              Reserva           @relation(fields: [reservaId], references: [id], onDelete: Cascade)
+  isTitular            Boolean           @default(false)
+  nomeCompleto         String
+  tipoDocumento        TipoDocumentoFnrh @default(CPF)
+  documento            String
+  dataNascimento       DateTime
+  nacionalidade        String            @default("Brasileira")
+  vinculoResponsavel   VinculoMenorFnrh  @default(ADULTO_SEM_VINCULO)
+  autorizacaoConferida Boolean           @default(false)
+  telefone             String
+  email                String?
+  cep                  String?
+  endereco             String
+  cidade               String
+  estado               String
+  pais                 String            @default("Brasil")
+  criadoEm             DateTime          @default(now())
 
   @@index([hotelId, reservaId])
   @@index([hotelId, documento])

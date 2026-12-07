@@ -53,7 +53,6 @@ export default function CheckoutClient({ slug, hotelConfig }: CheckoutClientProp
 
   const draftStorageKey = `checkout_draft_${slug}`;
 
-  // Leitura segura do sessionStorage sem erro de hidratação e sem setState em useEffect
   const rawDraft = useSyncExternalStore(
     subscribeNoop,
     () => {
@@ -197,7 +196,11 @@ export default function CheckoutClient({ slug, hotelConfig }: CheckoutClientProp
       const otpResponse = await fetch('/api/email/send-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-tenant-slug': slug },
-        body: JSON.stringify({ email: result.data.email }),
+        body: JSON.stringify({
+          email: result.data.email,
+          nome: result.data.nome,
+          whatsapp: result.data.whatsapp,
+        }),
       });
 
       const otpData = await otpResponse.json();

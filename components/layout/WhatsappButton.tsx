@@ -1,6 +1,11 @@
 'use client';
 
 import React from 'react';
+import {
+  abrirConversaWhatsAppDireta,
+  montarUrlWhatsAppWebDireto,
+  normalizarTelefoneWhatsApp,
+} from '@/lib/whatsapp';
 
 interface HotelConfig {
   nome: string;
@@ -15,37 +20,30 @@ interface WhatsappButtonProps {
   temMenuMobile?: boolean;
 }
 
-function formatarNumeroWhatsapp(numero: string): string {
-  const apenasDigitos = numero.replace(/\D/g, '');
-  if (apenasDigitos.length === 10 || apenasDigitos.length === 11) {
-    return `55${apenasDigitos}`;
-  }
-  return apenasDigitos;
-}
-
 export default function WhatsappButton({
   hotelConfig,
   mensagemCustomizada,
   temMenuMobile = true,
 }: WhatsappButtonProps) {
-  if (!hotelConfig?.telefone) {
+  const telefoneBruto = hotelConfig?.telefone?.trim() || '';
+  if (!telefoneBruto) {
     return null;
   }
 
-  const numeroLimpo = formatarNumeroWhatsapp(hotelConfig.telefone);
-
-  if (numeroLimpo.length < 12) {
+  const numeroNormalizado = normalizarTelefoneWhatsApp(telefoneBruto);
+  if (!numeroNormalizado || numeroNormalizado.length < 10) {
     return null;
   }
 
-  const primaryColor = hotelConfig.corPrincipal || '#1B2A41';
-  const secondaryColor = hotelConfig.corSecundaria || '#8B1E32';
+  const primaryColor = hotelConfig?.corPrincipal || '#1B2A41';
+  const secondaryColor = hotelConfig?.corSecundaria || '#8B1E32';
 
   const mensagem =
     mensagemCustomizada ||
-    `Olá! Estava no site do ${hotelConfig.nome} e gostaria de tirar uma dúvida sobre hospedagem.`;
+    `Olá! Estava no site do ${hotelConfig?.nome || 'hotel'} e gostaria de tirar uma dúvida sobre hospedagem.`;
 
-  const whatsappUrl = `https://wa.me/${numeroLimpo}?text=${encodeURIComponent(mensagem)}`;
+  const whatsappWebUrl =
+    montarUrlWhatsAppWebDireto(telefoneBruto, mensagem) || '#';
 
   const cssVars = {
     '--btn-primary': primaryColor,
@@ -54,11 +52,15 @@ export default function WhatsappButton({
 
   return (
     <a
-      href={whatsappUrl}
+      href={whatsappWebUrl}
       target="_blank"
       rel="noopener noreferrer"
+      onClick={(e) => {
+        e.preventDefault();
+        abrirConversaWhatsAppDireta(telefoneBruto, mensagem);
+      }}
       style={cssVars}
-      aria-label={`Conversar com ${hotelConfig.nome} no WhatsApp`}
+      aria-label={`Conversar com ${hotelConfig?.nome || 'o hotel'} no WhatsApp`}
       className={`fixed ${
         temMenuMobile ? 'bottom-[84px]' : 'bottom-5'
       } right-4 md:bottom-7 md:right-7 z-40 group flex items-center rounded-full bg-white/95 backdrop-blur-xl p-1 md:p-1.5 shadow-[0_10px_35px_-5px_rgba(15,23,42,0.2)] hover:shadow-[0_18px_42px_-5px_rgba(15,23,42,0.28)] ring-1 ring-slate-900/5 hover:ring-slate-900/15 transition-all duration-500 hover:-translate-y-0.5`}

@@ -41,7 +41,9 @@ export default async function PagamentoPage({
     redirect(`/h/${slug}`);
   }
 
-  const [quarto, lead] = await Promise.all([
+  const emailNormalizado = email.trim().toLowerCase();
+
+  const [quarto, lead, otpValidoRows] = await Promise.all([
     prisma.quarto.findFirst({
       where: { id: quartoId, hotelId: hotel.id },
       select: {
@@ -55,19 +57,30 @@ export default async function PagamentoPage({
     prisma.lead.findFirst({
       where: {
         hotelId: hotel.id,
-        email: { equals: email, mode: 'insensitive' },
+        email: { equals: emailNormalizado, mode: 'insensitive' },
       },
       select: { id: true, emailValidado: true },
     }),
+    prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT "id"
+      FROM "Otp"
+      WHERE "hotelId" = ${hotel.id}
+        AND LOWER("email") = ${emailNormalizado}
+        AND "utilizado" = true
+        AND "expiraEm" >= (NOW() - INTERVAL '2 hours')
+      LIMIT 1
+    `,
   ]);
 
   if (!quarto || !lead) {
     redirect(`/h/${slug}`);
   }
 
-  if (!lead.emailValidado) {
+  const sessaoOtpAtiva = lead.emailValidado && otpValidoRows.length > 0;
+
+  if (!sessaoOtpAtiva) {
     redirect(
-      `/h/${slug}/verificacao?email=${encodeURIComponent(email)}&quartoId=${encodeURIComponent(quartoId)}&checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}`
+      `/h/${slug}/verificacao?email=${encodeURIComponent(emailNormalizado)}&quartoId=${encodeURIComponent(quartoId)}&checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}`
     );
   }
 
@@ -94,7 +107,7 @@ export default async function PagamentoPage({
     <>
       <PagamentoClient
         slug={slug}
-        email={email}
+        email={emailNormalizado}
         checkIn={checkIn}
         checkOut={checkOut}
         quarto={quartoInfo}

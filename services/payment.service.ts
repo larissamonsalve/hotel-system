@@ -20,6 +20,8 @@ interface MercadoPagoCauseItem {
   description?: string;
 }
 
+const JANELA_REUSO_RASCUNHO_MS = 2 * 60 * 60 * 1000; // 2 horas
+
 function generateLocalizerCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = 'HS';
@@ -117,12 +119,33 @@ export class PaymentService {
       throw new PaymentDomainError('Estabelecimento não encontrado.', 404);
     }
 
-    const lead = await prisma.lead.findFirst({
-      where: {
-        hotelId: hotel.id,
-        email: { equals: dto.email, mode: 'insensitive' },
-      },
-    });
+    const emailNormalizado = dto.email.trim().toLowerCase();
+
+    const [lead, quarto, otpSessao] = await Promise.all([
+      prisma.lead.findFirst({
+        where: {
+          hotelId: hotel.id,
+          email: { equals: emailNormalizado, mode: 'insensitive' },
+        },
+      }),
+      prisma.quarto.findFirst({
+        where: { id: dto.quartoId, hotelId: hotel.id },
+      }),
+      prisma.otp.findUnique({
+        where: {
+          hotelId_email: {
+            hotelId: hotel.id,
+            email: emailNormalizado,
+          },
+        },
+        select: {
+          utilizado: true,
+          nomeTemp: true,
+          whatsappTemp: true,
+          expiraEm: true,
+        },
+      }),
+    ]);
 
     if (!lead) {
       throw new PaymentDomainError('Cadastro do hóspede não encontrado.', 404);
@@ -134,11 +157,6 @@ export class PaymentService {
         403
       );
     }
-
-    // Valida quarto pertencente ao tenant
-    const quarto = await prisma.quarto.findFirst({
-      where: { id: dto.quartoId, hotelId: hotel.id },
-    });
 
     if (!quarto) {
       throw new PaymentDomainError('Acomodação não encontrada para este hotel.', 404);
@@ -153,7 +171,6 @@ export class PaymentService {
       throw new PaymentDomainError('Período de hospedagem inválido.', 400);
     }
 
-    // Anti-overbooking: impede reserva confirmada sobreposta no mesmo quarto
     const conflito = await prisma.reserva.findFirst({
       where: {
         hotelId: hotel.id,
@@ -182,32 +199,92 @@ export class PaymentService {
     const valorTotal = roundCurrency(valorDiaria * qtdDiarias);
     const valorTaxaReserva = calcularTaxaReservaSegura(valorTotal);
 
-    let codigoLocalizador = generateLocalizerCode();
-    const existente = await prisma.reserva.findUnique({
-      where: { codigoLocalizador },
-      select: { id: true },
-    });
-    if (existente) {
-      codigoLocalizador = `${generateLocalizerCode()}${crypto.randomInt(10, 99)}`;
+    const cpfLimpo = (dto.cpf || '').replace(/\D/g, '');
+    const cpfMascarado = cpfLimpo.length === 11 ? maskCpf(cpfLimpo) : null;
+
+    const otpRecenteValidado =
+      Boolean(otpSessao?.utilizado) &&
+      otpSessao !== null &&
+      Date.now() - otpSessao.expiraEm.getTime() <= JANELA_REUSO_RASCUNHO_MS;
+    
+    if (!otpRecenteValidado) {
+      throw new PaymentDomainError(
+        'Sua verificação de e-mail expirou ou ainda não foi concluída. Confirme o código enviado ao seu e-mail.',
+        403
+      );
     }
 
-    const cpfLimpo = dto.cpf.replace(/\D/g, '');
+    const hospedeNomeSnapshot =
+      (otpRecenteValidado && otpSessao?.nomeTemp ? otpSessao.nomeTemp : lead.nome).trim();
+    const hospedeEmailSnapshot = lead.email;
+    const hospedeWhatsappSnapshot =
+      otpRecenteValidado && otpSessao?.whatsappTemp
+        ? otpSessao.whatsappTemp
+        : lead.whatsapp;
 
-    const reserva = await prisma.reserva.create({
-      data: {
+    // Reaproveita rascunho PENDENTE recente para não poluir o painel com duplicatas/canceladas
+    const limiteReuso = new Date(Date.now() - JANELA_REUSO_RASCUNHO_MS);
+    const rascunhoExistente = await prisma.reserva.findFirst({
+      where: {
         hotelId: hotel.id,
-        codigoLocalizador,
-        cpfMascarado: maskCpf(cpfLimpo),
-        origem: OrigemReserva.ONLINE,
-        status: StatusReserva.PENDENTE,
         leadId: lead.id,
         quartoId: quarto.id,
-        checkInPrevisto: checkInDate,
-        checkOutPrevisto: checkOutDate,
-        valorTotal,
-        valorPago: 0,
+        origem: OrigemReserva.ONLINE,
+        status: StatusReserva.PENDENTE,
+        criadoEm: { gte: limiteReuso },
+        pagamentos: {
+          none: { status: 'APROVADO' },
+        },
       },
+      orderBy: { criadoEm: 'desc' },
     });
+
+    let reserva;
+    let codigoLocalizador: string;
+
+    if (rascunhoExistente && rascunhoExistente.codigoLocalizador) {
+      codigoLocalizador = rascunhoExistente.codigoLocalizador;
+      reserva = await prisma.reserva.update({
+        where: { id: rascunhoExistente.id },
+        data: {
+          ...(cpfMascarado ? { cpfMascarado } : {}),
+          hospedeNome: hospedeNomeSnapshot,
+          hospedeEmail: hospedeEmailSnapshot,
+          hospedeWhatsapp: hospedeWhatsappSnapshot,
+          checkInPrevisto: checkInDate,
+          checkOutPrevisto: checkOutDate,
+          valorTotal,
+        },
+      });
+    } else {
+      codigoLocalizador = generateLocalizerCode();
+      const existente = await prisma.reserva.findUnique({
+        where: { codigoLocalizador },
+        select: { id: true },
+      });
+      if (existente) {
+        codigoLocalizador = `${generateLocalizerCode()}${crypto.randomInt(10, 99)}`;
+      }
+
+      reserva = await prisma.reserva.create({
+        data: {
+          hotelId: hotel.id,
+          codigoLocalizador,
+          cpfMascarado,
+          hospedeNome: hospedeNomeSnapshot,
+          hospedeEmail: hospedeEmailSnapshot,
+          hospedeWhatsapp: hospedeWhatsappSnapshot,
+          origem: OrigemReserva.ONLINE,
+          status: StatusReserva.PENDENTE,
+          leadId: lead.id,
+          quartoId: quarto.id,
+          checkInPrevisto: checkInDate,
+          checkOutPrevisto: checkOutDate,
+          valorTotal,
+          valorPago: 0,
+        },
+      });
+    }
 
     const paymentClient = getMercadoPagoPaymentClient();
     const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/^["']|["']$/g, '');
@@ -216,11 +293,10 @@ export class PaymentService {
         ? `${appUrl.replace(/\/$/, '')}/api/webhooks/mercadopago`
         : undefined;
 
-    const nomePartes = lead.nome.trim().split(/\s+/);
+    const nomePartes = hospedeNomeSnapshot.split(/\s+/);
     const firstName = nomePartes[0] || 'Hospede';
     const lastName = nomePartes.slice(1).join(' ') || 'Reserva';
 
-    // Em produção (APP_USR-), utiliza SEMPRE o e-mail real validado do hóspede
     const rawAccessToken = (process.env.MERCADOPAGO_ACCESS_TOKEN || '')
       .trim()
       .replace(/^["']|["']$/g, '');
@@ -230,7 +306,9 @@ export class PaymentService {
       ''
     );
 
-    const payerEmail = isSandbox ? configuredTestEmail || lead.email : lead.email;
+    const payerEmail = isSandbox
+      ? configuredTestEmail || hospedeEmailSnapshot
+      : hospedeEmailSnapshot;
 
     const mpBaseBody = {
       transaction_amount: valorTaxaReserva,
@@ -241,10 +319,14 @@ export class PaymentService {
         email: payerEmail,
         first_name: firstName,
         last_name: lastName,
-        identification: {
-          type: 'CPF',
-          number: cpfLimpo,
-        },
+        ...(cpfLimpo.length === 11
+          ? {
+              identification: {
+                type: 'CPF',
+                number: cpfLimpo,
+              },
+            }
+          : {}),
       },
     };
 
@@ -273,7 +355,7 @@ export class PaymentService {
       const mpResponse = await paymentClient.create({
         body: mpBody,
         requestOptions: {
-          idempotencyKey: `reserva-${reserva.id}`,
+          idempotencyKey: `pay-${reserva.id}-${dto.metodo}-${crypto.randomUUID()}`,
         },
       });
 
@@ -282,7 +364,6 @@ export class PaymentService {
         throw new Error('Resposta do gateway sem identificador da transação.');
       }
 
-      // Salva registro inicial do pagamento como PENDENTE
       await prisma.pagamento.create({
         data: {
           hotelId: hotel.id,
@@ -313,7 +394,6 @@ export class PaymentService {
         };
       }
 
-      // Para Cartão de Crédito: confirma consultando/validando via método idempotente do backend
       const resultado = await this.sincronizarPagamentoComMercadoPago(mpId);
 
       if (resultado.status === 'REJEITADO' || resultado.status === 'CANCELADO') {
@@ -334,12 +414,6 @@ export class PaymentService {
       if (error instanceof PaymentDomainError) {
         throw error;
       }
-
-      // Cancela reserva pendente se houve falha ao criar cobrança no gateway
-      await prisma.reserva.update({
-        where: { id: reserva.id },
-        data: { status: StatusReserva.CANCELADA },
-      });
 
       console.error('[PaymentService.criarPagamentoSinal] Erro no gateway de pagamento:', error);
 
@@ -386,7 +460,7 @@ export class PaymentService {
 
       if (mpErr.status === 400 || mpErr.status === 403) {
         throw new PaymentDomainError(
-          'Dados de pagamento inválidos ou recusados. Verifique CPF, e-mail e dados informados.',
+          'Dados de pagamento inválidos ou recusados. Verifique os dados informados.',
           400
         );
       }
@@ -398,10 +472,6 @@ export class PaymentService {
     }
   }
 
-  /**
-   * Consulta a transação real na API de pagamentos, aplica transição de estado
-   * de forma estritamente idempotente e dispara o e-mail + PDF apenas uma única vez.
-   */
   async sincronizarPagamentoComMercadoPago(mpPaymentId: string) {
     const paymentClient = getMercadoPagoPaymentClient();
 
@@ -423,29 +493,34 @@ export class PaymentService {
     const mpStatus = mpPayment.status;
     const externalRef = mpPayment.external_reference;
 
-    const pagamento = await prisma.pagamento.findFirst({
-      where: {
-        OR: [
-          { referenciaExt: String(mpPaymentId) },
-          ...(externalRef ? [{ reservaId: externalRef }] : []),
-        ],
-      },
-      include: {
-        reserva: {
-          include: {
-            hotel: true,
-            lead: true,
-            quarto: true,
-          },
+    // Prioriza busca exata pelo ID da transação no Mercado Pago para evitar colisão entre tentativas
+    const includeReservaCompleta = {
+      reserva: {
+        include: {
+          hotel: true,
+          lead: true,
+          quarto: true,
         },
       },
+    } as const;
+
+    let pagamento = await prisma.pagamento.findUnique({
+      where: { referenciaExt: String(mpPaymentId) },
+      include: includeReservaCompleta,
     });
+
+    if (!pagamento && externalRef) {
+      pagamento = await prisma.pagamento.findFirst({
+        where: { reservaId: externalRef },
+        orderBy: { criadoEm: 'desc' },
+        include: includeReservaCompleta,
+      });
+    }
 
     if (!pagamento) {
       return { found: false, status: 'NAO_ENCONTRADO' as const };
     }
 
-    // 1. Aprovado
     if (mpStatus === 'approved') {
       const shouldSendEmail = await prisma.$transaction(async (tx) => {
         const updated = await tx.pagamento.updateMany({
@@ -460,8 +535,18 @@ export class PaymentService {
         });
 
         if (updated.count === 0) {
-          return false; // Já processado anteriormente (webhook repetido)
+          return false;
         }
+
+        // Invalida eventuais outras tentativas pendentes da mesma reserva
+        await tx.pagamento.updateMany({
+          where: {
+            reservaId: pagamento.reservaId,
+            id: { not: pagamento.id },
+            status: 'PENDENTE',
+          },
+          data: { status: 'CANCELADO' },
+        });
 
         await tx.reserva.update({
           where: { id: pagamento.reservaId },
@@ -485,7 +570,6 @@ export class PaymentService {
       };
     }
 
-    // 2. Recusado ou Cancelado
     if (mpStatus === 'rejected' || mpStatus === 'cancelled' || mpStatus === 'refunded') {
       const novoStatusPagamento = mpStatus === 'rejected' ? 'REJEITADO' : 'CANCELADO';
 
@@ -498,13 +582,16 @@ export class PaymentService {
           data: { status: novoStatusPagamento },
         });
 
-        await tx.reserva.updateMany({
-          where: {
-            id: pagamento.reservaId,
-            status: StatusReserva.PENDENTE,
-          },
-          data: { status: StatusReserva.CANCELADA },
-        });
+        // Só marca a reserva como CANCELADA se for estorno de uma reserva já aprovada anteriormente
+        if (mpStatus === 'refunded') {
+          await tx.reserva.updateMany({
+            where: {
+              id: pagamento.reservaId,
+              status: StatusReserva.TAXA_RESERVA,
+            },
+            data: { status: StatusReserva.CANCELADA },
+          });
+        }
       });
 
       return {
@@ -527,6 +614,8 @@ export class PaymentService {
     reserva: {
       codigoLocalizador: string | null;
       cpfMascarado: string | null;
+      hospedeNome: string | null;
+      hospedeEmail: string | null;
       checkInPrevisto: Date;
       checkOutPrevisto: Date;
       valorTotal: unknown;
@@ -551,6 +640,8 @@ export class PaymentService {
     try {
       const { reserva } = pagamento;
       const codigoLocalizador = reserva.codigoLocalizador || 'RESERVA';
+      const hospedeNome = reserva.hospedeNome || reserva.lead.nome;
+      const hospedeEmail = reserva.hospedeEmail || reserva.lead.email;
       const valorTotal = Number(reserva.valorTotal);
       const valorPago = Number(pagamento.valor);
       const saldoRestante = Math.max(0, roundCurrency(valorTotal - valorPago));
@@ -568,8 +659,8 @@ export class PaymentService {
         hotelTelefone: reserva.hotel.telefone,
         corPrincipal: reserva.hotel.corPrincipal,
         corSecundaria: reserva.hotel.corSecundaria,
-        hospedeNome: reserva.lead.nome,
-        hospedeEmail: reserva.lead.email,
+        hospedeNome,
+        hospedeEmail,
         cpfMascarado: reserva.cpfMascarado,
         quartoTipo: reserva.quarto.tipo,
         capacidade: reserva.quarto.capacidade,
@@ -587,11 +678,11 @@ export class PaymentService {
         .trim()
         .replace(/^["']|["']$/g, '')
         .replace(/\/$/, '');
-      const voucherUrl = `${baseUrl}/h/${reserva.hotel.slug}/confirmacao?codigo=${encodeURIComponent(codigoLocalizador)}&email=${encodeURIComponent(reserva.lead.email)}`;
+      const voucherUrl = `${baseUrl}/h/${reserva.hotel.slug}/confirmacao?codigo=${encodeURIComponent(codigoLocalizador)}&email=${encodeURIComponent(hospedeEmail)}`;
 
       await sendReservationConfirmationEmail({
-        to: reserva.lead.email,
-        hospedeNome: reserva.lead.nome,
+        to: hospedeEmail,
+        hospedeNome,
         codigoLocalizador,
         hotelNome: reserva.hotel.nome,
         hotelEndereco: reserva.hotel.endereco,
@@ -607,7 +698,6 @@ export class PaymentService {
         pdfBuffer,
       });
     } catch (emailError) {
-      // Não reverte a aprovação do pagamento caso o SMTP oscile momentaneamente
       console.error('[PaymentService] Falha ao enviar e-mail de confirmação:', emailError);
     }
   }
