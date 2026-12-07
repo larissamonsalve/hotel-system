@@ -1,6 +1,10 @@
 const rateLimitMap = new Map<string, { count: number; lastReset: number }>();
 
-export function checkRateLimit(ip: string, limit: number = 5, windowMs: number = 60000): boolean {
+export function checkRateLimit(
+  ip: string,
+  limit: number = 5,
+  windowMs: number = 60000
+): boolean {
   const now = Date.now();
   const record = rateLimitMap.get(ip);
 
@@ -15,9 +19,13 @@ export function checkRateLimit(ip: string, limit: number = 5, windowMs: number =
   }
 
   if (record.count >= limit) {
-    return false; 
+    return false;
   }
 
   record.count += 1;
   return true;
+}
+
+export function resetRateLimit(): void {
+  rateLimitMap.clear();
 }
