@@ -1,6 +1,8 @@
 'use client';
 
 import React from 'react';
+import { useParams, usePathname } from 'next/navigation';
+import { trackHotelEvent } from '@/lib/analytics';
 import {
   abrirConversaWhatsAppDireta,
   montarUrlWhatsAppWebDireto,
@@ -25,6 +27,9 @@ export default function WhatsappButton({
   mensagemCustomizada,
   temMenuMobile = true,
 }: WhatsappButtonProps) {
+  const params = useParams();
+  const pathname = usePathname();
+
   const telefoneBruto = hotelConfig?.telefone?.trim() || '';
   if (!telefoneBruto) {
     return null;
@@ -57,6 +62,21 @@ export default function WhatsappButton({
       rel="noopener noreferrer"
       onClick={(e) => {
         e.preventDefault();
+        const slug = typeof params?.slug === 'string' ? params.slug : 'geral';
+        const local: 'vitrine' | 'checkout' | 'confirmacao' = pathname?.includes(
+          '/confirmacao'
+        )
+          ? 'confirmacao'
+          : pathname?.includes('/checkout') ||
+              pathname?.includes('/verificacao') ||
+              pathname?.includes('/pagamento')
+            ? 'checkout'
+            : 'vitrine';
+
+        trackHotelEvent('clicou_whatsapp', {
+          hotel_slug: slug,
+          local,
+        });
         abrirConversaWhatsAppDireta(telefoneBruto, mensagem);
       }}
       style={cssVars}

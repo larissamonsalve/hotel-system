@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
 import Image from 'next/image';
 import { Wifi, Coffee, Eye } from 'lucide-react';
+import { trackHotelEvent } from '@/lib/analytics';
 import QuartoModal from './QuartoModal';
 
 interface Quarto {
@@ -74,8 +75,26 @@ export default function AcomodacoesSection({ quartos, hotelConfig }: Acomodacoes
   const checkInURL = searchParams.get('checkIn') || searchParams.get('checkin') || '';
   const checkOutURL = searchParams.get('checkOut') || searchParams.get('checkout') || '';
 
+  const abrirDetalhesQuarto = (quarto: Quarto) => {
+    trackHotelEvent('visualizou_acomodacao', {
+      hotel_slug: slug,
+      quarto_id: quarto.id,
+      quarto_tipo: quarto.tipo,
+      valor_diaria: quarto.valorDiaria,
+    });
+    setQuartoSelecionado(quarto);
+  };
+
   const iniciarReserva = (quarto: Quarto, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    if (!quartoSelecionado) {
+      trackHotelEvent('visualizou_acomodacao', {
+        hotel_slug: slug,
+        quarto_id: quarto.id,
+        quarto_tipo: quarto.tipo,
+        valor_diaria: quarto.valorDiaria,
+      });
+    }
     setQuartoSelecionado(null);
 
     const imgParam = quarto.imagemUrl ? `&img=${encodeURIComponent(quarto.imagemUrl)}` : '';
@@ -83,7 +102,6 @@ export default function AcomodacoesSection({ quartos, hotelConfig }: Acomodacoes
     router.push(url);
   };
 
-  // Ordenação determinística: menor diária -> Padrão antes de Duplo -> capacidade -> nome
   const quartosOrdenados = [...quartos].sort((a, b) => {
     if (a.valorDiaria !== b.valorDiaria) return a.valorDiaria - b.valorDiaria;
     const pesoDiff = obterPesoCategoria(a.tipo) - obterPesoCategoria(b.tipo);
@@ -122,7 +140,7 @@ export default function AcomodacoesSection({ quartos, hotelConfig }: Acomodacoes
           {quartosOrdenados.map((quarto) => (
             <div
               key={quarto.id}
-              onClick={() => !quarto.esgotado && setQuartoSelecionado(quarto)}
+              onClick={() => !quarto.esgotado && abrirDetalhesQuarto(quarto)}
               className={`w-[85vw] sm:w-[300px] md:w-[340px] shrink-0 flex flex-col bg-white rounded-[20px] border border-slate-200 overflow-hidden snap-center cursor-pointer transition-all duration-300 group ${quarto.esgotado ? 'opacity-70 cursor-not-allowed' : 'hover:shadow-xl hover:-translate-y-1'}`}
             >
               <div className="w-full aspect-[16/10] relative overflow-hidden bg-slate-100 shrink-0">
@@ -181,7 +199,7 @@ export default function AcomodacoesSection({ quartos, hotelConfig }: Acomodacoes
                   ) : (
                     <div className="flex items-center gap-2.5">
                       <button
-                        onClick={(e) => { e.stopPropagation(); setQuartoSelecionado(quarto); }}
+                        onClick={(e) => { e.stopPropagation(); abrirDetalhesQuarto(quarto); }}
                         className="text-[11px] font-medium text-slate-400 hover:brightness-75 transition-all underline underline-offset-2"
                         style={{ color: hotelConfig.corSecundaria }}
                       >

@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation';
 import CheckoutHeader from './ui/CheckoutHeader';
 import CheckoutStepper from './ui/CheckoutStepper';
 import ReservaSummary from './ui/ReservaSummary';
+import { trackHotelEvent } from '@/lib/analytics';
+
 import PagamentoMethodTabs, {
   CardFormState,
   MetodoSelecionado,
@@ -230,6 +232,13 @@ export default function PagamentoClient({
         return;
       }
 
+      trackHotelEvent('iniciou_pagamento_reserva', {
+        hotel_slug: slug,
+        quarto_id: quarto.id,
+        metodo: 'PIX',
+        valor_taxa_reserva: taxaReserva,
+      });
+
       setPixSecondsLeft(30 * 60);
       setPixData({
         reservaId: data.reservaId,
@@ -362,6 +371,13 @@ export default function PagamentoClient({
         setErro('Não foi possível validar os dados do cartão. Confira validade, CVV e CPF.');
         return;
       }
+
+      trackHotelEvent('iniciou_pagamento_reserva', {
+        hotel_slug: slug,
+        quarto_id: quarto.id,
+        metodo: 'CARTAO_CREDITO',
+        valor_taxa_reserva: taxaReserva,
+      });
 
       const response = await fetch('/api/payments', {
         method: 'POST',
