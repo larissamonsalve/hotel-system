@@ -10,19 +10,20 @@ Projetado com foco em segurança em camadas, isolamento lógico de dados, contro
 
 ## Índice
 
-1. [Acesso ao Sistema em Produção (Live Demo)](#1-acesso-ao-sistema-em-produção-live-demo)
+1. [Acesso ao Sistema em Produção](#1-acesso-ao-sistema-em-produção-live-demo)
 2. [Arquitetura e Padrões de Projeto](#2-arquitetura-e-padrões-de-projeto)
 3. [Segurança e Proteção de Dados](#3-segurança-e-proteção-de-dados)
 4. [Perfis de Acesso e Regras de Negócio](#4-perfis-de-acesso-e-regras-de-negócio)
 5. [Tecnologias Utilizadas](#5-tecnologias-utilizadas)
-6. [Pré-requisitos e Instalação](#7-pré-requisitos-e-instalação)
-7. [Testes e Qualidade de Código](#8-testes-e-qualidade-de-código)
-8. [Integração e Entrega Contínua (CI/CD)](#9-integração-e-entrega-contínua-cicd)
-9. [Documentação da API](#10-documentação-da-api)
+6. [Pré-requisitos e Instalação](#6-pré-requisitos-e-instalação)
+7. [Documentação da API (OpenAPI 3.0 / Swagger)](#7-documentação-da-api-openapi-30--swagger)
+8. [Monitoramento de Eventos e Funil (Google Analytics 4)](#8-monitoramento-de-eventos-e-funil-google-analytics-4)
+9. [Testes e Qualidade de Código](#9-testes-e-qualidade-de-código)
+10. [Integração e Entrega Contínua (CI/CD)](#10-integração-e-entrega-contínua-cicd)
 
 ---
 
-## 1. Acesso ao Sistema em Produção (Live Demo)
+## 1. Acesso ao Sistema em Produção
 
 A aplicação está publicada na **Vercel** integrada ao **Supabase (PostgreSQL)**:
 
@@ -31,6 +32,11 @@ A aplicação está publicada na **Vercel** integrada ao **Supabase (PostgreSQL)
 
 - Login: larissa
 - Senha: admin123
+
+- **Área do Recepcionista:** [https://hotel-system-eosin-nine.vercel.app/admin/hotel-serpa/login](https://hotel-system-eosin-nine.vercel.app/admin/hotel-serpa/login)
+
+- Login: recepcao
+- Senha: recepcao123
 
 ## 1.1. Capturas de Tela
 
@@ -80,7 +86,7 @@ A plataforma implementa controles de segurança em camadas para proteger dados d
 
 O sistema é dividido em três camadas de atuação encapsuladas por Tenant (`hotelId` e `slug`):
 
-### 4.1. Hóspede / Lead (Camada Pública)
+### 4.1. Hóspede (Camada Pública)
 Focado em um funil de conversão autônomo e responsivo (`Landing Page → Cadastro → Validação OTP → Pagamento → Voucher`):
 - **Simulação Transparente:** Cálculo em tempo real das diárias, destacando a **taxa de reserva obrigatória de 30%** para confirmação online e os 70% restantes a serem quitados na recepção.
 - **Atendimento Contextual (WhatsApp Multi-Tenant):** Canal direto com a recepção do hotel ativo tanto na vitrine quanto no checkout, com mensagens pré-preenchidas de acordo com a acomodação selecionada (ocultado automaticamente caso o estabelecimento não utilize o canal).
@@ -94,7 +100,7 @@ Focado em um funil de conversão autônomo e responsivo (`Landing Page → Cadas
 - **Gestão de Hóspedes e Quartos:** Consulta ao histórico de hóspedes, visualização das fichas preenchidas e atualização do status operacional das acomodações (`DISPONIVEL`, `OCUPADO`, `MANUTENCAO`), sem permissão para alterar tarifas ou cadastrar novos quartos.
 - **Check-out com Bloqueio Financeiro:** Impede a finalização da estadia enquanto houver saldo pendente (`409`); após a quitação, registra o pagamento restante e libera automaticamente o quarto conforme a agenda do dia.
 
-### 4.3. Administrador / Gerente (Camada Restrita — Estratégica)
+### 4.3. Administrador (Camada Restrita — Estratégica)
 - **Gestão do Estabelecimento:** Acesso exclusivo para cadastro e edição de acomodações e tarifas, gestão do quadro de funcionários (`ADMIN` e `RECEPCIONISTA`), política de cancelamento e personalização White-Label (logo, cores e dados do hotel).
 - **Relatórios & Caixa:** Visão financeira completa separando **Recebimentos Online** (Taxas de Reserva de 30%) e **Recebimentos na Recepção** (diárias de balcão, saldos de 70% e consumos extras), previsão de saldo a receber nos próximos check-ins, conferência por **Forma de Pagamento** (Pix, Cartão de Crédito, Cartão de Débito e Dinheiro) e extrato filtrável por origem.
 - **Indicadores e Desempenho de Reservas:** Acompanhamento da taxa de ocupação (semana, mês e trimestre), **diária média vendida**, **permanência média** e evolução de ponta a ponta das solicitações até as reservas confirmadas.
@@ -144,6 +150,9 @@ MERCADOPAGO_WEBHOOK_SECRET=""
 # Serviço de E-mail
 SMTP_USER="seu_email@gmail.com"
 SMTP_PASS="sua_senha_de_app"
+
+# Google Analytics 4 
+NEXT_PUBLIC_GA_MEASUREMENT_ID="G-XXXXXXXXXX"
 ```
 
 ### 6.2. Executando Localmente
@@ -175,13 +184,50 @@ SMTP_PASS="sua_senha_de_app"
 
 ---
 
-## 7. Testes e Qualidade de Código
+## 7. Documentação da API (OpenAPI 3.0 / Swagger)
+
+Os endpoints públicos, webhooks e rotas administrativas estão documentados na especificação **OpenAPI 3.0.3** (`lib/openapi.ts`), detalhando contratos de entrada e saída, códigos de status HTTP, cabeçalho de isolamento Multi-Tenant (`x-tenant-slug`) e autenticação administrativa via cookie JWT (`hs_admin_session`).
+
+- **Interface Interativa (Swagger UI):** `http://localhost:3000/docs` *(ou `https://hotel-system-eosin-nine.vercel.app/docs` em produção)*
+- **Especificação JSON (Postman / Insomnia):** `http://localhost:3000/api/docs`
+
+### Grupos de Endpoints Documentados
+- **Leads:** `POST /api/leads`
+- **Verificação de E-mail (OTP):** `POST /api/email/send-code`, `POST /api/email/verify`
+- **Pagamentos & Voucher:** `POST /api/payments`, `GET /api/payments/{reservaId}/status`, `GET /api/reservas/{codigo}/voucher`
+- **Webhooks:** `POST /api/webhooks/mercadopago` *(validação de assinatura HMAC-SHA256 e atualização idempotente)*
+- **Autenticação Admin:** `POST /api/admin/auth/login`, `POST /api/admin/auth/logout`
+- **Admin — Painel & Recepção:** `GET /api/admin/{slug}/overview`, `GET | POST | PATCH /api/admin/{slug}/reservas`
+- **Admin — Gestão do Hotel (RBAC):** `POST | PATCH /api/admin/{slug}/quartos`, `POST | PATCH /api/admin/{slug}/funcionarios`, `PATCH /api/admin/{slug}/configuracoes`
+
+---
+
+## 8. Monitoramento de Eventos e Funil (Google Analytics 4)
+
+A camada pública integra o **Google Analytics 4 (GA4)** via `next/script` (`strategy="afterInteractive"`) e um utilitário tipado (`lib/analytics.ts`) para acompanhar a conversão e identificar pontos de abandono em cada etapa da reserva. Os eventos incluem o parâmetro `hotel_slug`, permitindo segmentar o desempenho por estabelecimento.
+
+| Evento no Sistema | Equivalência (RF21) | Momento do Disparo | Parâmetros Enviados |
+| :--- | :--- | :--- | :--- |
+| `visualizou_acomodacao` | `visualizou_produto` | Abertura dos detalhes de um quarto ou início da reserva na vitrine | `hotel_slug`, `quarto_id`, `quarto_tipo`, `valor_diaria` |
+| `clicou_whatsapp` | `clicou_whatsapp` | Clique no botão flutuante de atendimento contextual | `hotel_slug`, `local` (`vitrine`, `checkout`, `confirmacao`) |
+| `cadastrou_lead` | `enviou_formulario` | Registro dos dados iniciais do hóspede e envio do OTP | `hotel_slug`, `quarto_id`, `check_in`, `check_out` |
+| `email_verificado` | `email_verificado` | Confirmação válida do código OTP de 6 dígitos | `hotel_slug` |
+| `iniciou_pagamento_reserva` | `iniciou_checkout` | Geração de cobrança da taxa de reserva (30%) via Pix ou Cartão | `hotel_slug`, `quarto_id`, `metodo`, `valor_taxa_reserva` |
+| `reserva_confirmada` | `compra_concluida` | Exibição da reserva aprovada na tela de confirmação | `hotel_slug`, `codigo_localizador`, `valor_pago`, `metodo`, `currency` |
+| `baixou_voucher_pdf` | *(Complementar)* | Download do comprovante oficial da reserva em PDF | `hotel_slug`, `codigo_localizador` |
+
+- **Prevenção de Duplicidade:** O evento `reserva_confirmada` utiliza controle por `sessionStorage` vinculado ao código localizador para evitar contagens repetidas caso o hóspede recarregue a página do voucher.
+- **Modo de Desenvolvimento:** Quando `NEXT_PUBLIC_GA_MEASUREMENT_ID` não está definido no ambiente local, os eventos são exibidos no console do navegador (`[Analytics Hotel]`) para inspeção sem poluir as métricas de produção.
+
+---
+
+## 9. Testes e Qualidade de Código
 
 O projeto utiliza **Jest** (`next/jest`) em ambiente Node para testes automatizados focados em regras de negócio, segurança, validação de schemas **Zod** e isolamento **Multi-Tenant**, com *mocks* da camada de persistência (Prisma) e de integrações externas (Mercado Pago e envio de e-mails).
 
 > **Status atual da suíte:** `10` suítes de teste e `46` casos de teste passando (`npm test`).
 
-### 7.1 Cobertura das Regras de Negócio
+### 9.1 Cobertura das Regras de Negócio
 
 | Domínio | Cenários Validados |
 | :--- | :--- |
@@ -191,7 +237,7 @@ O projeto utiliza **Jest** (`next/jest`) em ambiente Node para testes automatiza
 | **Operação Hoteleira (Recepção)** | Prevenção de overbooking em reservas de balcão; bloqueio de check-in sem Ficha de Cadastro preenchida; bloqueio de check-out com saldo pendente (`409`); quitação do saldo restante (70%) com liberação automática do quarto. |
 | **Autenticação, RBAC & Multi-Tenant** | Assinatura e validação de token JWT administrativo (rejeição de token expirado ou adulterado); isolamento de sessão por `slug` do hotel; controle de acesso por cargo (`ADMIN` vs. `RECEPCIONISTA`) e bloqueio de acesso a reservas ou quartos de outros estabelecimentos. |
 
-### 7.2 Comandos de Verificação
+### 9.2 Comandos de Verificação
 
 - **Executar toda a suíte de testes:**
   ```bash
@@ -200,25 +246,10 @@ O projeto utiliza **Jest** (`next/jest`) em ambiente Node para testes automatiza
 
 ---
 
-## 8. Integração e Entrega Contínua (CI/CD)
+## 10. Integração e Entrega Contínua (CI/CD)
 
 O repositório adota fluxo baseado em *Feature Branches* com validação automatizada antes de qualquer integração na branch `main`:
 
 - **GitHub Actions (CI):** Cada *Pull Request* dispara a checagem de lint (`npm run lint`), verificação de tipagem estrita do TypeScript, execução da suíte de testes automatizados (`npm test`) e validação do build Next.js/Prisma. Falhas em qualquer etapa impedem o merge.
 - **Vercel Preview Deployments:** Cada *Pull Request* gera automaticamente uma URL isolada de homologação conectada às variáveis de ambiente de *Preview*.
 - **Deploy Automatizado e Migrações (CD):** Após o merge na `main`, a Vercel executa o script de build (`prisma generate && prisma migrate deploy && next build`), aplicando migrações pendentes de forma não destrutiva no banco PostgreSQL (Supabase) antes de publicar a nova versão em produção.
-
----
-
-## 9. Documentação da API (OpenAPI 3.0 / Swagger)
-
-Todos os endpoints públicos, webhooks e rotas administrativas estão documentados seguindo a especificação **OpenAPI 3.0.3**, incluindo schemas de entrada/saída, códigos de status HTTP, cabeçalho Multi-Tenant (`x-tenant-slug`) e autenticação via cookie JWT (`hs_admin_session`).
-
-- **Interface Interativa (Swagger UI):** `http://localhost:3000/docs` *(ou `https://hotel-system-monsalve.vercel.app/docs` em produção)*
-- **Especificação JSON (Postman / Insomnia):** `http://localhost:3000/api/docs`
-
-### Principais Grupos de Endpoints
-- **Funil Público & OTP:** `POST /api/leads`, `POST /api/email/send-code`, `POST /api/email/verify`
-- **Pagamentos & Voucher:** `POST /api/payments`, `GET /api/payments/{reservaId}/status`, `GET /api/reservas/{codigo}/voucher`
-- **Webhooks:** `POST /api/webhooks/mercadopago` *(validação HMAC-SHA256 e processamento idempotente)*
-- **Admin & Recepção:** `POST /api/admin/auth/login`, `POST /api/admin/auth/logout`, `GET /api/admin/{slug}/overview`, `GET|POST|PATCH /api/admin/{slug}/reservas`, `POST|PATCH /api/admin/{slug}/quartos`, `POST|PATCH /api/admin/{slug}/funcionarios`, `PATCH /api/admin/{slug}/configuracoes`
