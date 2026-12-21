@@ -7,6 +7,7 @@ import { createLeadSchema } from '@/schemas/lead.schema';
 import CheckoutHeader from './ui/CheckoutHeader';
 import ReservaSummary from './ui/ReservaSummary';
 import CheckoutStepper from './ui/CheckoutStepper';
+import { trackHotelEvent } from '@/lib/analytics';
 
 interface HotelConfig {
   nome: string;
@@ -208,6 +209,13 @@ export default function CheckoutClient({ slug, hotelConfig }: CheckoutClientProp
       if (!otpResponse.ok) {
         throw new Error(otpData.error || 'Não foi possível enviar o código de verificação.');
       }
+
+      trackHotelEvent('cadastrou_lead', {
+        hotel_slug: slug,
+        quarto_id: quartoId || undefined,
+        check_in: checkIn,
+        check_out: checkOut,
+      });
 
       router.push(
         `/h/${slug}/verificacao?email=${encodeURIComponent(result.data.email)}&quartoId=${encodeURIComponent(quartoId)}&checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}`

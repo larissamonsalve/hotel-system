@@ -6,6 +6,7 @@ import CheckoutHeader from './ui/CheckoutHeader';
 import CheckoutStepper from './ui/CheckoutStepper';
 import ReservaSummary from './ui/ReservaSummary';
 import OtpFormCard from './ui/OtpFormCard';
+import { trackHotelEvent } from '@/lib/analytics';
 
 interface HotelConfig {
   nome: string;
@@ -106,6 +107,10 @@ export default function VerificacaoClient({
         setError(data.error || 'Código inválido. Tente novamente.');
         return;
       }
+
+      trackHotelEvent('email_verificado', {
+        hotel_slug: slug,
+      });
 
       router.push(
         `/h/${slug}/pagamento?email=${encodeURIComponent(email)}&quartoId=${encodeURIComponent(quarto.id)}&checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}`

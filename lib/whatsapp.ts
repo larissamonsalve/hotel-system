@@ -39,36 +39,19 @@ export function abrirConversaWhatsAppDireta(
   const fone = normalizarTelefoneWhatsApp(telefone);
   if (!fone || typeof window === 'undefined') return false;
 
-  const params = new URLSearchParams({ phone: fone });
-  if (mensagem?.trim()) {
-    params.set('text', mensagem.trim());
-  }
-
-  const query = params.toString();
-  const appUri = `whatsapp://send?${query}`;
   const isMobile = /Android|iPhone|iPad|iPod/i.test(window.navigator.userAgent);
 
   if (isMobile) {
-    window.location.href = appUri;
+    const mobileUrl = mensagem?.trim()
+      ? `https://wa.me/${fone}?text=${encodeURIComponent(mensagem.trim())}`
+      : `https://wa.me/${fone}`;
+    window.location.href = mobileUrl;
     return true;
   }
 
-  const webDirectUrl = `https://web.whatsapp.com/send?${query}`;
-  let appAbriu = false;
+  const webDirectUrl = montarUrlWhatsAppWebDireto(telefone, mensagem);
+  if (!webDirectUrl) return false;
 
-  const marcarComoAberto = () => {
-    appAbriu = true;
-  };
-
-  window.addEventListener('blur', marcarComoAberto, { once: true });
-  window.location.href = appUri;
-
-  window.setTimeout(() => {
-    window.removeEventListener('blur', marcarComoAberto);
-    if (!appAbriu && !document.hidden) {
-      window.open(webDirectUrl, '_blank', 'noopener,noreferrer');
-    }
-  }, 1100);
-
+  window.open(webDirectUrl, '_blank', 'noopener,noreferrer');
   return true;
 }

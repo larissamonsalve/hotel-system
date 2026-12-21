@@ -1,8 +1,9 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
+import { trackHotelEvent } from '@/lib/analytics';
 import {
   Check,
   CheckCircle2,
@@ -136,6 +137,28 @@ function getCalendarWebUrl(props: ConfirmacaoVoucherProps): string | null {
 
 export default function ConfirmacaoVoucherCard(props: ConfirmacaoVoucherProps) {
   const primeiroNome = props.hospedeNome.split(' ')[0];
+
+  const { slug, codigoLocalizador, valorPago, metodoLabel } = props;
+
+  useEffect(() => {
+    const storageKey = `ga_reserva_confirmada_${codigoLocalizador}`;
+    try {
+      if (sessionStorage.getItem(storageKey)) {
+        return;
+      }
+      sessionStorage.setItem(storageKey, '1');
+    } catch {
+      // Segue normalmente caso sessionStorage esteja indisponível
+    }
+
+    trackHotelEvent('reserva_confirmada', {
+      hotel_slug: slug,
+      codigo_localizador: codigoLocalizador,
+      valor_pago: valorPago,
+      metodo: metodoLabel,
+      currency: 'BRL',
+    });
+  }, [codigoLocalizador, metodoLabel, slug, valorPago]);
 
   const handleAddToCalendar = () => {
     const webCalendarUrl = getCalendarWebUrl(props);
@@ -340,6 +363,12 @@ export default function ConfirmacaoVoucherCard(props: ConfirmacaoVoucherProps) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mt-6">
             <a
               href={voucherDownloadUrl}
+              onClick={() =>
+                trackHotelEvent('baixou_voucher_pdf', {
+                  hotel_slug: slug,
+                  codigo_localizador: codigoLocalizador,
+                })
+              }
               className="w-full text-white font-bold py-3.5 px-6 rounded-xl flex items-center justify-center gap-2 text-sm shadow-xs hover:opacity-90 transition-all"
               style={{ backgroundColor: props.corSecundaria }}
             >
