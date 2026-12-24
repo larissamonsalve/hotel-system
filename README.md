@@ -6,6 +6,8 @@ A plataforma cobre todo o ciclo da hospedagem: captação de hóspedes, verifica
 
 Projetado com foco em segurança em camadas, isolamento lógico de dados, controle de acesso por perfil (RBAC), prevenção de *overbooking*, **testes automatizados** das regras de negócio e deploy contínuo.
 
+> **Nota:** Projeto desenvolvido exclusivamente para **fins acadêmicos e de estudo**. Os dados, tarifas e estabelecimentos exibidos no ambiente de demonstração são simulados e não possuem finalidade comercial.
+
 ---
 
 ## Índice
@@ -25,7 +27,7 @@ Projetado com foco em segurança em camadas, isolamento lógico de dados, contro
 
 ## 1. Acesso ao Sistema em Produção
 
-A aplicação está publicada na **Vercel** integrada ao **Supabase (PostgreSQL)**:
+A aplicação está publicada na **Vercel** integrada ao **Supabase (PostgreSQL)**. Todas as informações de login abaixo são apenas para demonstração:
 
 - **Demonstração (Serpa Hotel):** [https://hotel-system-eosin-nine.vercel.app/h/hotel-serpa](https://hotel-system-eosin-nine.vercel.app/h/hotel-serpa)
 - **Área do Admin:** [https://hotel-system-eosin-nine.vercel.app/admin/hotel-serpa/login](https://hotel-system-eosin-nine.vercel.app/admin/hotel-serpa/login)
@@ -136,23 +138,23 @@ NEXT_PUBLIC_APP_URL="http://localhost:3000"
 # Banco de Dados (PostgreSQL / Supabase)
 # Local (Docker): utilize a porta 5432 em ambas as variáveis
 # Produção (Supabase): utilize a porta 6543 na DATABASE_URL e a porta 5432 na DIRECT_URL
-DATABASE_URL="postgresql://postgres:senha_secreta@localhost:5432/hotel_system?schema=public"
-DIRECT_URL="postgresql://postgres:senha_secreta@localhost:5432/hotel_system?schema=public"
+DATABASE_URL=
+DIRECT_URL=
 
 # Segurança e Sessões (JWT)
-ADMIN_JWT_SECRET="chave_secreta_admin_super_segura_minimo_32_caracteres"
+ADMIN_JWT_SECRET=
 
 # Integração Mercado Pago (Pix, Cartão de Crédito e Webhook HMAC)
 NEXT_PUBLIC_MERCADOPAGO_PUBLIC_KEY=""
-MERCADOPAGO_ACCESS_TOKEN=""
-MERCADOPAGO_WEBHOOK_SECRET=""
+MERCADOPAGO_ACCESS_TOKEN=
+MERCADOPAGO_WEBHOOK_SECRET=
 
 # Serviço de E-mail
-SMTP_USER="seu_email@gmail.com"
-SMTP_PASS="sua_senha_de_app"
+SMTP_USER=
+SMTP_PASS=
 
 # Google Analytics 4 
-NEXT_PUBLIC_GA_MEASUREMENT_ID="G-XXXXXXXXXX"
+NEXT_PUBLIC_GA_MEASUREMENT_ID=
 ```
 
 ### 6.2. Executando Localmente
